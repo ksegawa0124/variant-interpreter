@@ -92,3 +92,19 @@ npm run verify:insilico
 
 実際の Ensembl VEP を叩き、上表のバリアントについて取得できたスコアと
 2 本の線の判定を表示する。
+
+## 変更の影響（ERepo との突き合わせ）
+
+in silico の変更と[頻度の変更](./population-frequency.md)の前後で、同じ 12 件
+（TP53 / PAH 各 6 件）を `npm run validate:erepo -- TP53,PAH 6` で比べた。
+一致件数は変わらず（完全一致 4 / 方向のみ一致 1 / 食い違い 7）、内訳が次のように動いた。
+
+| CAid | ERepo | 変更前の自動判定 | 変更後 | 評価 |
+| --- | --- | --- | --- | --- |
+| TP53 CA000076 | Likely Benign | VUS（+1, PM2） | VUS（0, コードなし） | faf95 で PM2 の誤適用が消えた |
+| PAH CA6748843 | Likely Benign | Likely Benign（-1, BP7） | Likely Benign（-6, BS2 BP4 BP7） | gnomAD v4 のホモ接合数と BP4 が加わり根拠が厚くなった |
+| PAH CA220578 | VUS | VUS（+1, PM2） | VUS（+2, PP3） | faf95 で PM2 が外れ、スプライス予測で PP3 が付いた |
+
+残る食い違いは、いずれも ERepo 側が PVS1 / PS3 / PM3 / PP4 など
+**本アプリが手動入力に委ねているコード**を採用しているケースで、
+自動判定が VUS に留まることによる（設計どおりの挙動）。
