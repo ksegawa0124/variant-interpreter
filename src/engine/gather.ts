@@ -69,7 +69,7 @@ interface AlleleResolution {
   rec?: SourceRecord
   /** 表記を書き換えて解決した場合の説明 */
   notes?: string[]
-  /** VEP 経由で座標を確定した場合の追加記録 */
+  /** 回復にも失敗した場合に、VEP も試したことを残す記録 */
   extraRecs?: SourceRecord[]
 }
 
@@ -115,7 +115,9 @@ async function recoverViaVep(hgvs: string, genome: Genome, registryError: string
     const retried = await fetchAlleleByHgvs(g)
     if (retried.status === 'ok') {
       notes.push(`${used} は Allele Registry で解決できなかったため、Ensembl VEP で座標を確定し ${g} として照会し直しました`)
-      return { allele: retried.data, candidates: 1, rec: rec(retried, null), extraRecs: [vepRec], notes }
+      // 座標確定に使った VEP はこのあと本番の呼び出しで release 付きで記録される。
+      // ここで版なしの記録を足すとレポート出力が版不明で止まるため、足さない。
+      return { allele: retried.data, candidates: 1, rec: rec(retried, null), notes }
     }
   }
 
