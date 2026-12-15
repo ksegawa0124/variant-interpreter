@@ -15,7 +15,7 @@ const evidence: SmallEvidence = {
   splice: { status: 'failed', source: 'SpliceAI', url: '', fetchedAt: '', error: '未接続' }, clinvarCodon: ok('ClinVar', []), dosage: ok('Dosage', null), cspec: [],
 }
 const small = (sources: SourceRecord[]): SmallAnalysis => ({
-  genome: 'GRCh38', allele: { caid: 'CA1', genomicAlleles: [], transcriptAlleles: [], rsIds: [] }, alleleCandidates: 1, vep: null, choice: null, evidence, sources, genomicHgvs: 'NC_1:g.1A>G',
+  genome: 'GRCh38', allele: { caid: 'CA1', genomicAlleles: [], transcriptAlleles: [], rsIds: [], gnomad: {} }, alleleCandidates: 1, vep: null, choice: null, evidence, sources, genomicHgvs: 'NC_1:g.1A>G',
   erepo: ok('ERepo', [{ caid: 'CA1', outcomeLabel: 'Pathogenic', classification: 'Pathogenic', panel: 'X VCEP', condition: 'Disease', evidenceCodes: [{ label: 'PS3', status: 'Met' }, { label: 'BA1', status: 'Not Met' }], publishedDate: '2024-01-01', warnings: [] }]),
 })
 const goodSources = [src('ClinGen Allele Registry', 'API（版情報の提供なし・取得時刻で特定）'), src('MyVariant.info', 'gnomAD 2.1.1 / ClinVar 2026-01 / dbNSFP 4.4'), src('Ensembl VEP', 'Ensembl release 115')]

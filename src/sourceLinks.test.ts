@@ -6,7 +6,7 @@ import { sourceLinks } from './sourceLinks.ts'
 const rec = (name: string, url: string) => ({ name, status: 'ok' as const, fetchedAt: '', url, version: 'v' })
 const ev = (id: string, sources: string[]): CodeEvaluation => ({ id, state: 'met', strength: 'supporting', reason: '', notes: [], vcepNotApplicable: false, sources })
 const analysis = (codon: Array<{ alt: string; plp: boolean; id: string; clinvarId?: number }>): SmallAnalysis => ({
-  genome: 'GRCh38', alleleCandidates: 1, vep: null, choice: null, allele: { caid: 'CA1', genomicAlleles: [], transcriptAlleles: [], rsIds: [] },
+  genome: 'GRCh38', alleleCandidates: 1, vep: null, choice: null, allele: { caid: 'CA1', genomicAlleles: [], transcriptAlleles: [], rsIds: [], gnomad: {} },
   evidence: { selfId: 'self', transcript: { hgvsp: 'ENSP1:p.Arg248Gln' }, clinvarCodon: { status: 'ok', source: '', url: '', fetchedAt: '', data: codon.map((c) => ({ blb: false, ...c })) } } as unknown as SmallEvidence,
   sources: [rec('MyVariant.info', 'https://myvariant.info/v1/variant/x'), rec('Ensembl VEP', 'https://rest.ensembl.org/vep/x'), rec('ClinVar (MyVariant.info)', 'https://myvariant.info/v1/query?q=y')],
 })

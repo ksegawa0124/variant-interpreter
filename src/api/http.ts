@@ -13,6 +13,9 @@ export interface HttpOptions {
   baseDelayMs?: number
   maxDelayMs?: number
   headers?: Record<string, string>
+  /** GraphQL など POST が要るソース向け */
+  method?: 'GET' | 'POST'
+  body?: string
 }
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -69,6 +72,8 @@ export async function fetchJson<T>(url: string, opts: HttpOptions = {}): Promise
     baseDelayMs = 500,
     maxDelayMs = 15000,
     headers = { Accept: 'application/json' },
+    method = 'GET',
+    body: requestBody,
   } = opts
 
   let lastError: Error = new Error('unknown error')
@@ -77,7 +82,7 @@ export async function fetchJson<T>(url: string, opts: HttpOptions = {}): Promise
     const timer = setTimeout(() => ctrl.abort(), timeoutMs)
     let waitMs = backoffDelay(attempt, baseDelayMs, maxDelayMs)
     try {
-      const res = await fetchImpl(url, { headers, signal: ctrl.signal })
+      const res = await fetchImpl(url, { headers, signal: ctrl.signal, method, ...(requestBody === undefined ? {} : { body: requestBody }) })
       if (res.ok) return (await res.json()) as T
       // 本文はエラーの原因（errorType / error）を含むため、HttpError に載せて渡す
       const body = await res.text().catch(() => undefined)

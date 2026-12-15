@@ -11,6 +11,10 @@ export function sourceLinks(ev: CodeEvaluation, a: SmallAnalysis): SourceLink[] 
   const add = (label: string, href?: string) => { if (href && !out.some((l) => l.href === href)) out.push({ label, href }) }
   for (const s of ev.sources) {
     if (/MyVariant/.test(s) && !/ClinVar/.test(s)) add(`${s.split(' (')[0]} の取得元（MyVariant.info API）`, recordUrl(a, 'MyVariant.info'))
+    else if (s === 'gnomAD') {
+      add('gnomAD の取得元（GraphQL API）', recordUrl(a, 'gnomAD'))
+      add('gnomAD でこのバリアントを見る', a.gnomadHref)
+    }
     else if (/^ClinVar/.test(s)) add('ClinVar 検索（MyVariant.info API）', recordUrl(a, 'ClinVar (MyVariant.info)'))
     else if (/^Ensembl VEP/.test(s)) add('Ensembl VEP の取得元（API）', recordUrl(a, 'Ensembl VEP'))
     else if (/^ClinGen Dosage/.test(s)) add('ClinGen Dosage Sensitivity', 'https://search.clinicalgenome.org/kb/gene-dosage')

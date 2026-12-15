@@ -24,6 +24,11 @@ export interface RegistryAllele {
   genomicAlleles: GenomicAllele[]
   transcriptAlleles: TranscriptAllele[]
   rsIds: string[]
+  /**
+   * gnomAD の variantId（"17-7674220-C-T" 形式）。indel は左寄せ正規化の有無で
+   * 表記が変わるため、自前で組み立てずこの相互参照を使う。
+   */
+  gnomad: { r4?: string; r3?: string; r2?: string }
 }
 
 interface RawAllele {
@@ -39,7 +44,12 @@ interface RawAllele {
     geneSymbol?: string
     MANE?: { maneStatus?: string } | null
   }>
-  externalRecords?: { dbSNP?: Array<{ rs?: number | string }> }
+  externalRecords?: {
+    dbSNP?: Array<{ rs?: number | string }>
+    gnomAD_4?: Array<{ id?: string }>
+    gnomAD_3?: Array<{ id?: string }>
+    gnomAD_2?: Array<{ id?: string }>
+  }
 }
 
 export function parseAllele(raw: unknown): RegistryAllele {
@@ -68,7 +78,13 @@ export function parseAllele(raw: unknown): RegistryAllele {
     maneSelect: t.MANE?.maneStatus === 'MANE Select',
   }))
   const rsIds = (a.externalRecords?.dbSNP ?? []).map((r) => `rs${r.rs}`)
-  return { caid, genomicAlleles, transcriptAlleles, rsIds }
+  const xref = (v?: Array<{ id?: string }>) => v?.find((x) => x.id)?.id
+  const gnomad = {
+    ...(xref(a.externalRecords?.gnomAD_4) ? { r4: xref(a.externalRecords?.gnomAD_4) } : {}),
+    ...(xref(a.externalRecords?.gnomAD_3) ? { r3: xref(a.externalRecords?.gnomAD_3) } : {}),
+    ...(xref(a.externalRecords?.gnomAD_2) ? { r2: xref(a.externalRecords?.gnomAD_2) } : {}),
+  }
+  return { caid, genomicAlleles, transcriptAlleles, rsIds, gnomad }
 }
 
 /** Allele Registry のエラー応答。HTTP 400 / 500 の本文に入る。 */

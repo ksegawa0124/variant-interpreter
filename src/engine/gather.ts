@@ -2,6 +2,7 @@
 // 各ソースの失敗はそのソースだけに閉じ込め、依存するコードを「評価不可」にする。
 import { fetchAlleleByCaid, fetchAlleleByHgvs, fetchAllelesByRsId, genomicHgvs, type RegistryAllele } from '../api/alleleRegistry.ts'
 import { fetchClinvarCodon } from '../api/clinvarCodon.ts'
+import { fetchGnomadFrequency, snvVariantId, GNOMAD_DATASET, GNOMAD_VERSION, type GnomadFrequency } from '../api/gnomad.ts'
 import { fetchErepo, type ErepoClassification } from '../api/erepo.ts'
 import { fetchSpliceAi, spliceAiVariant } from '../api/spliceai.ts'
 import { fetchTranscriptView, type TranscriptView } from '../api/ensemblViz.ts'
@@ -27,6 +28,8 @@ export interface SourceRecord {
 
 export interface SmallAnalysis {
   genome: Genome
+  /** gnomAD の該当バリアントページ（頻度コードの出典リンク用） */
+  gnomadHref?: string
   allele: RegistryAllele | null
   genomicHgvs?: string
   /** 他に候補アレルがある（rsID が多アレル部位など） */
@@ -54,13 +57,33 @@ const NOT_FOUND = /HTTP 404|該当バリアントなし/
 
 /** MyVariant の結果と版情報から、頻度コード用の入力を作る。404 = gnomAD にも ClinVar にも無い = 不在。 */
 export function populationFrom(mv: SourceResult<MyVariantResult>, gnomadVersion?: string): SourceResult<PopulationData> {
+  const version = gnomadVersion ? `v${gnomadVersion}` : undefined
   if (mv.status === 'ok') {
     const g = mv.data.gnomad
     const pm = mv.data.popmax
-    return { ...mv, data: g.source === 'none' || !g.overall ? { present: false, dataset: 'gnomAD', version: gnomadVersion } : { present: true, ...g.overall, popmaxAf: pm?.af, popmaxPop: pm ? `${pm.pop}/${pm.dataset}` : undefined, dataset: g.source, version: gnomadVersion } }
+    return { ...mv, data: g.source === 'none' || !g.overall ? { present: false, dataset: 'gnomAD', version } : { present: true, ...g.overall, popmaxAf: pm?.af, popmaxPop: pm ? `${pm.pop}/${pm.dataset}` : undefined, dataset: g.source, version } }
   }
-  if (NOT_FOUND.test(mv.error)) return { ...mv, status: 'ok', data: { present: false, dataset: 'gnomAD', version: gnomadVersion } }
+  if (NOT_FOUND.test(mv.error)) return { ...mv, status: 'ok', data: { present: false, dataset: 'gnomAD', version } }
   return mv
+}
+
+/**
+ * gnomAD 公式 API の応答を頻度エビデンスへ。
+ * faf95（GroupMax Filtering AF）を持つのはこちらだけで、MyVariant.info は生の頻度しか返さない。
+ */
+export function populationFromGnomad(g: SourceResult<GnomadFrequency>): SourceResult<PopulationData> {
+  if (g.status === 'failed') return g
+  const d = g.data
+  const version = GNOMAD_VERSION[d.dataset] ?? d.dataset
+  if (!d.present) return { ...g, data: { present: false, dataset: d.dataset, version } }
+  return {
+    ...g,
+    data: {
+      present: true, af: d.af, an: d.an, hom: d.homozygotes, dataset: d.dataset, version,
+      ...(d.grpmaxAf !== undefined ? { popmaxAf: d.grpmaxAf, popmaxPop: d.grpmaxPop } : {}),
+      ...(d.faf95 !== undefined ? { faf95: d.faf95, faf95Pop: d.faf95Pop, faf95Basis: d.faf95Basis } : {}),
+    },
+  }
 }
 
 interface AlleleResolution {
@@ -185,8 +208,15 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
   const chrom = genomeFromAccession(acc)?.chrom
   const mvId = chrom ? `chr${chrom}:${g.split(':')[1]}` : undefined
 
+  // gnomAD の variantId は Allele Registry の相互参照を優先する（indel の表記ゆれを避ける）。
+  // 無ければ SNV に限り座標から組み立てる。
+  const gc = res.allele.genomicAlleles.find((x) => x.referenceGenome === effGenome)
+  const gnomadId =
+    (effGenome === 'GRCh38' ? res.allele.gnomad.r4 ?? res.allele.gnomad.r3 : res.allele.gnomad.r2) ??
+    (chrom && gc ? snvVariantId(chrom, gc.start + 1, gc.referenceAllele, gc.allele) : null)
+
   const hgvsC = p.kind === 'hgvs_c' ? p : undefined
-  const [vep, mv, mvVer, ensRel, dosageFile, cspecFile, erepo] = await Promise.all([
+  const [vep, mv, mvVer, ensRel, dosageFile, cspecFile, erepo, gnomad] = await Promise.all([
     fetchVepByHgvs(g, effGenome),
     mvId ? fetchMyVariant(mvId, effGenome === 'GRCh38' ? 'hg38' : 'hg19') : Promise.resolve(null),
     fetchMyVariantVersion(),
@@ -194,6 +224,7 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
     loadDosageGenes(effGenome),
     loadCSpec(),
     fetchErepo(res.allele.caid),
+    gnomadId ? fetchGnomadFrequency(gnomadId, effGenome) : Promise.resolve(null),
   ])
   // ERepo は VEP 失敗時にも最優先表示できるよう、ここで記録する。分類の版は日付で特定する。
   out.erepo = erepo
@@ -209,6 +240,19 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
   const mvRes = mv ?? mvFailed
   out.sources.push(rec(mvRes, mvVer.status === 'ok' ? `gnomAD ${mvVer.data.gnomadVersion ?? '不明'} / ClinVar ${mvVer.data.clinvarVersion ?? '不明'} / dbNSFP ${mvVer.data.dbnsfpVersion ?? '不明'}` : null))
   if (mvVer.status === 'failed') out.sources.push(rec(mvVer, null))
+
+  // 頻度は gnomAD 公式 API を優先する（faf95 を持つのはこちらだけ）。
+  // 取得できなければ MyVariant.info の生の頻度へ落とし、その旨をコードの注記に残す。
+  const gnomadPop = gnomad ? populationFromGnomad(gnomad) : null
+  if (gnomad?.status === 'ok') out.gnomadHref = gnomad.data.href
+  if (gnomad) out.sources.push(rec(gnomad, GNOMAD_VERSION[GNOMAD_DATASET[effGenome]] ?? null))
+  else if (!gnomadId) {
+    out.sources.push({
+      name: 'gnomAD', status: 'failed', fetchedAt: new Date().toISOString(), url: 'https://gnomad.broadinstitute.org/',
+      version: null, error: 'gnomAD の variantId を特定できないため照会していません（MyVariant.info の頻度で代用）',
+    })
+  }
+  const population = gnomadPop?.status === 'ok' ? gnomadPop : populationFrom(mvRes, gnomadVersion)
 
   if (vep.status === 'failed') return { ...out, fatal: `Ensembl VEP の取得に失敗したため、転写産物への影響を判定できません（${vep.error}）` }
 
@@ -264,7 +308,7 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
     gene: geneSym,
     transcript: choice?.tc ?? null,
     selfId: mvId,
-    population: populationFrom(mvRes, gnomadVersion),
+    population,
     revel: mvRes.status === 'ok'
       ? { ...mvRes, data: mvRes.data.dbnsfp.revel }
       : mvRes.error && NOT_FOUND.test(mvRes.error) ? { ...mvRes, status: 'ok', data: undefined } : mvRes,

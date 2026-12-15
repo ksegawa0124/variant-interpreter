@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest'
 import type { InSilicoScores, VepTranscriptConsequence } from '../api/vep.ts'
 import { parseClinvarCodon } from '../api/clinvarCodon.ts'
 import type { CSpecDoc } from '../data/convert.ts'
-import { populationFrom } from './gather.ts'
+import { populationFrom, populationFromGnomad } from './gather.ts'
+import { summarize } from '../api/gnomad.ts'
 import { classifyPoints } from './rules.ts'
-import { autoEvaluate, evaluateSmall, parseProteinChange, scoreSmall, type SmallEvidence } from './small.ts'
+import { autoEvaluate, evaluateSmall, parseProteinChange, scoreSmall, type PopulationData, type SmallEvidence } from './small.ts'
 import { selectTranscript } from './transcript.ts'
 
 const ok = <T,>(source: string, data: T) => ({ status: 'ok' as const, source, url: '', fetchedAt: '2026-10-29T00:00:00Z', data })
@@ -40,7 +41,8 @@ describe('分類境界（ClinGen SVI ポイント）', () => {
 })
 
 describe('頻度コード', () => {
-  const pop = (af: number, hom = 0) => evidence({ population: ok('gnomAD', { present: true, af, hom, dataset: 'gnomad_genome', version: '2.1.1' }) })
+  const pop = (af: number, hom = 0, over: Partial<PopulationData> = {}) =>
+    evidence({ population: ok('gnomAD', { present: true, af, hom, dataset: 'gnomad_genome', version: 'v2.1.1', ...over }) })
   it('BA1: 5% 以上で成立し、BS1 は重複計上しない。版を併記する', () => {
     const r = evaluateSmall(pop(0.06))
     expect(r.evaluations.find((e) => e.id === 'BA1')).toMatchObject({ state: 'met' })
@@ -78,9 +80,33 @@ describe('頻度コード', () => {
     expect(r.notEvaluable).toEqual(expect.arrayContaining(['BA1', 'PM2']))
     expect(r.warnings.join()).toContain('暫定')
   })
+  it('faf95 があれば生の頻度より faf95 で判定する', () => {
+    // 生の頻度は BA1 の閾値を超えるが、faf95 は超えない（観測数が少ないケース）
+    const e = state(pop(0.06, 0, { faf95: 0.002, faf95Pop: 'nfe', faf95Basis: 'joint' }), 'BA1')
+    expect(e.state).toBe('not_met')
+    expect(e.reason).toContain('GroupMax Filtering AF 95%（nfe）')
+    expect(e.notes.join()).not.toContain('生の頻度で判定')
+    // faf95 が無ければ生の頻度で代用し、その旨を注記に残す
+    const raw = state(pop(0.06), 'BA1')
+    expect(raw.state).toBe('met')
+    expect(raw.notes.join()).toContain('生の頻度で判定')
+  })
+  it('PM2 も faf95 で判定する', () => {
+    expect(state(pop(0.001, 0, { faf95: 0.00005 }), 'PM2').state).toBe('met')
+    expect(state(pop(0.001), 'PM2').state).toBe('not_met')
+  })
+  it('populationFromGnomad: faf95 は joint を優先し、未収載は不在として扱う', () => {
+    const joint = populationFromGnomad(ok('gnomAD', summarize('1-1-A-G', 'gnomad_r4', {
+      joint: { ac: 10, an: 1000, homozygote_count: 1, faf95: { popmax: 0.004, popmax_population: 'mid' } },
+      exome: { ac: 8, an: 800, faf95: { popmax: 0.009, popmax_population: 'nfe' } },
+    })))
+    expect(joint).toMatchObject({ status: 'ok', data: { present: true, af: 0.01, hom: 1, faf95: 0.004, faf95Pop: 'mid', faf95Basis: 'joint' } })
+    const absent = populationFromGnomad(ok('gnomAD', summarize('1-1-A-G', 'gnomad_r4', null)))
+    expect(absent).toMatchObject({ status: 'ok', data: { present: false, version: 'v4.1（joint exome+genome）' } })
+  })
   it('populationFrom: 404 は不在、それ以外の失敗は失敗のまま', () => {
     const f = (error: string) => ({ ...bad('MyVariant.info'), error })
-    expect(populationFrom(f('HTTP 404'), '2.1.1')).toMatchObject({ status: 'ok', data: { present: false, version: '2.1.1' } })
+    expect(populationFrom(f('HTTP 404'), '2.1.1')).toMatchObject({ status: 'ok', data: { present: false, version: 'v2.1.1' } })
     expect(populationFrom(f('timeout 30000ms'))).toMatchObject({ status: 'failed' })
   })
 })

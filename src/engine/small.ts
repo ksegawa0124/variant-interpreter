@@ -18,11 +18,18 @@ export interface PopulationData {
   /** gnomAD に該当バリアントがあったか */
   present: boolean
   af?: number
-  /** 大陸別集団（afr/amr/eas/nfe/sas）の最大頻度。BA1/BS1/PM2 の判定に使う */
+  /** 大陸別集団の最大「生の」頻度。faf95 が無いときの代用 */
   popmaxAf?: number
   popmaxPop?: string
   hom?: number
   an?: number
+  /**
+   * GroupMax Filtering AF（95%）。ClinGen の VCEP が頻度閾値を定義する指標で、
+   * 取得できていればこれを BA1 / BS1 / PM2 の判定に使う。
+   */
+  faf95?: number
+  faf95Pop?: string
+  faf95Basis?: string
   /** 例: gnomad_genome */
   dataset: string
   /** 例: 2.1.1（頻度系コードに必ず併記する） */
@@ -122,15 +129,28 @@ const pct = (x: number) => `${(x * 100).toPrecision(3)}%`
 const fmtAf = (x: number) => (x === 0 ? '0' : x < 0.0001 ? x.toExponential(2) : x.toPrecision(3))
 
 function freqNote(p: PopulationData): string[] {
-  return [`gnomAD ${p.version ? 'v' + p.version : '版不明'}（${p.dataset}）`]
+  const n = [`gnomAD ${p.version ?? '版不明'}（${p.dataset}）`]
+  if (p.faf95 !== undefined) n.push(`GroupMax Filtering AF 95% ${fmtAf(p.faf95)}${p.faf95Pop ? `（${p.faf95Pop}）` : ''}${p.faf95Basis ? ` / ${p.faf95Basis} 由来` : ''}`)
+  if (p.af !== undefined) n.push(`全体頻度 ${fmtAf(p.af)}${p.an ? `（AN ${p.an.toLocaleString('en-US')}）` : ''}`)
+  if (p.popmaxAf !== undefined) n.push(`集団最大の生頻度 ${fmtAf(p.popmaxAf)}${p.popmaxPop ? `（${p.popmaxPop}）` : ''}`)
+  return n
 }
 
-/** 頻度コードの判定に使う値: 全体頻度と集団最大頻度のうち高い方（集団最大が高ければ集団名を併記）。 */
-function maxFreq(p: PopulationData): { af: number; label: string } {
+/**
+ * 頻度コードの判定に使う値。
+ * ClinGen の VCEP は閾値を GroupMax Filtering AF（faf95）で定義しているため、
+ * 取得できていれば faf95 を使う。無ければ生の頻度（全体と集団最大のうち高い方）で代用する。
+ */
+function maxFreq(p: PopulationData): { af: number; label: string; filtering: boolean } {
+  if (p.faf95 !== undefined)
+    return { af: p.faf95, label: `GroupMax Filtering AF 95%（${p.faf95Pop ?? '集団不明'}）`, filtering: true }
   const overall = p.af ?? 0
-  if (p.popmaxAf !== undefined && p.popmaxAf > overall) return { af: p.popmaxAf, label: `集団最大頻度（${p.popmaxPop}）` }
-  return { af: overall, label: '頻度' }
+  if (p.popmaxAf !== undefined && p.popmaxAf > overall) return { af: p.popmaxAf, label: `集団最大頻度（${p.popmaxPop}）`, filtering: false }
+  return { af: overall, label: '頻度', filtering: false }
 }
+
+/** faf95 が使えないときは、生の頻度で代用した旨を必ず注記に残す。 */
+const RAW_AF_NOTE = 'GroupMax Filtering AF（faf95）を取得できないため生の頻度で判定しています。VCEP の閾値は faf95 で定義されるため要確認'
 
 const THREE =/^p\.([A-Z][a-z]{2})(\d+)([A-Z][a-z]{2}|=|Ter|\*)/
 
@@ -172,19 +192,23 @@ const fetchFailures = (ev: SmallEvidence) => ({
 
 function evalFreq(id: 'BA1' | 'BS1', ev: SmallEvidence, threshold: number): CodeEvaluation {
   const e = base(id)
-  e.sources = ['gnomAD (MyVariant.info)']
+  e.sources = [ev.population.source]
   if (ev.population.status === 'failed') return { ...e, state: 'not_evaluable', reason: failedReason(ev.population) }
   const p = ev.population.data
   e.notes = freqNote(p)
   if (!p.present || p.af === undefined) return { ...e, state: 'not_met', reason: 'gnomAD に記載なし（頻度 0 扱い）' }
   const f = maxFreq(p)
   const met = f.af >= threshold
-  return { ...e, state: met ? 'met' : 'not_met', reason: `${f.label} ${fmtAf(f.af)}（${pct(f.af)}）${met ? '≥' : '<'} 閾値 ${threshold}` }
+  return {
+    ...e, state: met ? 'met' : 'not_met',
+    reason: `${f.label} ${fmtAf(f.af)}（${pct(f.af)}）${met ? '≥' : '<'} 閾値 ${threshold}`,
+    notes: f.filtering ? e.notes : [...e.notes, RAW_AF_NOTE],
+  }
 }
 
 function evalBS2(ev: SmallEvidence): CodeEvaluation {
   const e = base('BS2')
-  e.sources = ['gnomAD (MyVariant.info)']
+  e.sources = [ev.population.source]
   if (ev.population.status === 'failed') return { ...e, state: 'not_evaluable', reason: failedReason(ev.population) }
   const p = ev.population.data
   e.notes = freqNote(p)
@@ -196,7 +220,7 @@ function evalBS2(ev: SmallEvidence): CodeEvaluation {
 
 function evalPM2(ev: SmallEvidence): CodeEvaluation {
   const e = base('PM2')
-  e.sources = ['gnomAD (MyVariant.info)']
+  e.sources = [ev.population.source]
   if (ev.population.status === 'failed') return { ...e, state: 'not_evaluable', reason: failedReason(ev.population) }
   const p = ev.population.data
   e.notes = freqNote(p)
@@ -205,7 +229,11 @@ function evalPM2(ev: SmallEvidence): CodeEvaluation {
   }
   const f = maxFreq(p)
   const met = f.af <= THRESHOLDS.pm2Af
-  return { ...e, state: met ? 'met' : 'not_met', reason: `${f.label} ${fmtAf(f.af)} ${met ? '≤' : '>'} 閾値 ${THRESHOLDS.pm2Af}` }
+  return {
+    ...e, state: met ? 'met' : 'not_met',
+    reason: `${f.label} ${fmtAf(f.af)} ${met ? '≤' : '>'} 閾値 ${THRESHOLDS.pm2Af}`,
+    notes: f.filtering ? e.notes : [...e.notes, RAW_AF_NOTE],
+  }
 }
 
 /**
