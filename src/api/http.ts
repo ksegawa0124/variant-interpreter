@@ -35,9 +35,27 @@ const RETRYABLE = new Set([429, 500, 502, 503, 504])
 
 export class HttpError extends Error {
   status: number
-  constructor(status: number, message: string) {
+  /** 応答本文。API が返すエラー詳細を呼び出し側で解釈するために保持する。 */
+  body?: string
+  constructor(status: number, message: string, body?: string) {
     super(message)
     this.status = status
+    this.body = body
+  }
+}
+
+/**
+ * 応答本文が「入力が原因」であることを示す構造化エラーかを判定する。
+ * ClinGen Allele Registry は解釈できない HGVS に対して HTTP 500 + errorType を
+ * 返すため、再試行しても結果は変わらない（Ensembl は 400 + error を返す）。
+ */
+export function isPermanentApiError(body: string | undefined): boolean {
+  if (!body || !body.trimStart().startsWith('{')) return false
+  try {
+    const parsed = JSON.parse(body) as { errorType?: unknown; error?: unknown }
+    return typeof parsed.errorType === 'string' || typeof parsed.error === 'string'
+  } catch {
+    return false
   }
 }
 
@@ -61,12 +79,14 @@ export async function fetchJson<T>(url: string, opts: HttpOptions = {}): Promise
     try {
       const res = await fetchImpl(url, { headers, signal: ctrl.signal })
       if (res.ok) return (await res.json()) as T
-      lastError = new HttpError(res.status, `HTTP ${res.status}`)
-      if (!RETRYABLE.has(res.status)) throw lastError
+      // 本文はエラーの原因（errorType / error）を含むため、HttpError に載せて渡す
+      const body = await res.text().catch(() => undefined)
+      lastError = new HttpError(res.status, `HTTP ${res.status}`, body?.slice(0, 4000))
+      if (!RETRYABLE.has(res.status) || isPermanentApiError(body)) throw lastError
       const ra = parseRetryAfter(res.headers.get('Retry-After'))
       if (ra !== null) waitMs = Math.max(waitMs, ra)
     } catch (e) {
-      if (e instanceof HttpError && !RETRYABLE.has(e.status)) throw e
+      if (e instanceof HttpError && (!RETRYABLE.has(e.status) || isPermanentApiError(e.body))) throw e
       if (!(e instanceof HttpError)) {
         lastError = new Error(
           e instanceof DOMException && e.name === 'AbortError' ? `timeout ${timeoutMs}ms` : String(e),
@@ -86,13 +106,16 @@ export async function wrapSource<T>(
   url: string,
   opts: HttpOptions = {},
   transform: (raw: unknown) => T = (raw) => raw as T,
+  /** 失敗を利用者向けの文言に言い換える（応答本文の errorType などを使う） */
+  explain?: (e: unknown) => string | undefined,
 ): Promise<SourceResult<T>> {
   const fetchedAt = new Date().toISOString()
   try {
     const raw = await fetchJson<unknown>(url, opts)
     return { status: 'ok', source, url, fetchedAt, data: transform(raw) }
   } catch (e) {
-    return { status: 'failed', source, url, fetchedAt, error: e instanceof Error ? e.message : String(e) }
+    const error = explain?.(e) ?? (e instanceof Error ? e.message : String(e))
+    return { status: 'failed', source, url, fetchedAt, error }
   }
 }
 

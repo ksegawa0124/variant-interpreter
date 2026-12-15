@@ -11,6 +11,7 @@
     "test": "vitest run",
     "verify:apis": "node scripts/verify-apis.ts",
     "validate:erepo": "node --import ./scripts/register-json.ts scripts/validate-erepo.ts",
+    "verify:resolve": "node --import ./scripts/register-json.ts scripts/verify-resolve.ts",
     "build:data": "node scripts/build-reference-data.ts"
   },
   "dependencies": {

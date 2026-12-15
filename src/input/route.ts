@@ -44,7 +44,8 @@ export function routeInput(p: ParsedInput, selectedGenome: Genome, s: Settings):
     }
     case 'hgvs_g': {
       const r = routeBySize(p.variantType, p.lengthBp, s.cnvThresholdBp)
-      if (!p.genome) r.warnings.push(`${p.accession} のバージョンから GRCh38/GRCh37 を判別できません`)
+      if (p.chromOnly) r.genome = selectedGenome
+      else if (!p.genome) r.warnings.push(`${p.accession} のバージョンから GRCh38/GRCh37 を判別できません`)
       else {
         r.genome = p.genome
         if (p.genome !== selectedGenome) r.warnings.push(`${p.accession} は ${p.genome} のため、選択中の ${selectedGenome} ではなく ${p.genome} を使用します`)

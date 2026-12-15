@@ -130,6 +130,9 @@ function App() {
               placeholder="NM_000546.6:c.743G>A / rs11540652 / chr7:72663000-74133000 DEL"
               required
             />
+            <small className="muted">
+              ClinVar の表示名（NM_000546.6(TP53):c.743G&gt;A (p.Arg248Gln)）、全角文字、旧表記の delT もそのまま貼り付けられます
+            </small>
           </label>
           <p className="privacy-notice">{PRIVACY_NOTICE}</p>
           <button type="submit" disabled={route.engine === 'invalid' || !variant.trim()}>
@@ -145,6 +148,11 @@ function App() {
             <p className="muted">
               {route.reason}（ゲノム: {route.genome ?? resolvedGenomeNote}）
             </p>
+            {parsed.notes?.map((n) => (
+              <p key={n} className="muted">
+                {n}
+              </p>
+            ))}
             {route.warnings.map((w) => (
               <p key={w} className="warn">
                 ⚠ {w}

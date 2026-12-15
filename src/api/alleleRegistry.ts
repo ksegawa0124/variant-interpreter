@@ -1,5 +1,5 @@
 // ClinGen Allele Registry (reg.clinicalgenome.org)
-import { wrapSource, type HttpOptions, type SourceResult } from './http.ts'
+import { HttpError, wrapSource, type HttpOptions, type SourceResult } from './http.ts'
 
 export const ALLELE_REGISTRY_BASE = 'https://reg.clinicalgenome.org'
 
@@ -71,14 +71,80 @@ export function parseAllele(raw: unknown): RegistryAllele {
   return { caid, genomicAlleles, transcriptAlleles, rsIds }
 }
 
-const get = (query: string, opts?: HttpOptions): Promise<SourceResult<RegistryAllele>> =>
-  wrapSource('ClinGen Allele Registry', `${ALLELE_REGISTRY_BASE}${query}`, opts, parseAllele)
+/** Allele Registry のエラー応答。HTTP 400 / 500 の本文に入る。 */
+export interface RegistryError {
+  errorType?: string
+  message?: string
+  referenceSequence?: string
+  givenAllele?: string
+  actualAllele?: string
+}
 
-export const fetchAlleleByHgvs = (hgvs: string, opts?: HttpOptions) =>
-  get(`/allele?hgvs=${encodeURIComponent(hgvs)}`, opts)
+/** 失敗から Allele Registry の構造化エラーを取り出す。 */
+export function registryErrorOf(e: unknown): RegistryError | undefined {
+  if (!(e instanceof HttpError) || !e.body) return undefined
+  try {
+    const parsed = JSON.parse(e.body) as RegistryError
+    return parsed.errorType ? parsed : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Allele Registry の失敗を、次に何をすればよいか分かる日本語にする。
+ * errorType ごとに原因がはっきり分かれるため、HTTP ステータスだけを見せない。
+ */
+export function explainRegistryError(e: unknown, query: string): string | undefined {
+  const err = registryErrorOf(e)
+  if (!err) return undefined
+  const detail = err.message ? `（${err.message}）` : ''
+  switch (err.errorType) {
+    case 'HgvsParsingError':
+      return `HGVS 表記を解釈できません: ${query}${detail}。アミノ酸変化の併記・全角文字・余分な空白が含まれていないか確認してください`
+    case 'IncorrectReferenceAllele':
+      return `入力した塩基が参照配列と一致しません: ${query}（${err.referenceSequence ?? '参照配列'} の該当位置は ${err.actualAllele ?? '?'}、入力は ${err.givenAllele ?? '?'}）。参照配列のバージョン違い、または塩基の取り違えの可能性があります`
+    case 'IncorrectHgvsPosition':
+      return `指定した位置が参照配列の範囲外です: ${query}${detail}。転写産物の外側（深部の 5' / 3' 領域など）は HGVS.c では指定できないため、HGVS.g（NC_ アクセッション）で入力してください`
+    case 'NoConsistentAlignment':
+      return `参照配列上の位置を一意に決められません: ${query}${detail}`
+    default:
+      if (/unknown reference/i.test(err.message ?? ''))
+        return `参照配列を認識できません: ${query}${detail}。バージョン付きの RefSeq アクセッション（例 NM_000546.6）で指定してください`
+      return `${err.errorType ?? '不明なエラー'}${detail}`
+  }
+}
+
+const get = (query: string, label: string, opts?: HttpOptions): Promise<SourceResult<RegistryAllele>> =>
+  wrapSource('ClinGen Allele Registry', `${ALLELE_REGISTRY_BASE}${query}`, opts, parseAllele, (e) =>
+    explainRegistryError(e, label),
+  )
+
+/**
+ * 旧表記の del / dup に付く塩基（c.806delT の "T"）を落とす。
+ * HGVS 2016 以降は非推奨だが臨床では広く使われており、
+ * Allele Registry は塩基が参照配列と一致しないと弾く。
+ */
+export function stripLegacyBases(hgvs: string): string | undefined {
+  const stripped = hgvs.replace(/(del|dup)[ACGTUacgtu]+$/, '$1')
+  return stripped === hgvs ? undefined : stripped
+}
+
+/** 旧表記で失敗したときに引き直したかどうかを呼び出し側へ伝える。 */
+export type AlleleLookup = SourceResult<RegistryAllele> & { retriedWith?: string }
+
+export async function fetchAlleleByHgvs(hgvs: string, opts?: HttpOptions): Promise<AlleleLookup> {
+  const first = await get(`/allele?hgvs=${encodeURIComponent(hgvs)}`, hgvs, opts)
+  if (first.status === 'ok') return first
+  // 塩基の併記が原因かは応答を見ても断定できないため、塩基を省ける場合に限り 1 度だけ引き直す
+  const retry = stripLegacyBases(hgvs)
+  if (!retry) return first
+  const second = await get(`/allele?hgvs=${encodeURIComponent(retry)}`, retry, opts)
+  return second.status === 'ok' ? { ...second, retriedWith: retry } : first
+}
 
 export const fetchAlleleByCaid = (caid: string, opts?: HttpOptions) =>
-  get(`/allele/${encodeURIComponent(caid)}`, opts)
+  get(`/allele/${encodeURIComponent(caid)}`, caid, opts)
 
 /** 1 つの rsID が複数アレル（多アレル部位）に対応しうるため、配列で返す。UI 側で選択させる。 */
 export const parseAlleleList = (raw: unknown): RegistryAllele[] => {
@@ -95,6 +161,7 @@ export const fetchAllelesByRsId = (
     `${ALLELE_REGISTRY_BASE}/alleles?dbSNP.rs=${encodeURIComponent(rsId.replace(/^rs/i, ''))}`,
     opts,
     parseAlleleList,
+    (e) => explainRegistryError(e, rsId),
   )
 
 /** 指定アセンブリのゲノム HGVS（NC_...）を返す。 */

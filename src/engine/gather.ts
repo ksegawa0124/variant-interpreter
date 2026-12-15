@@ -7,9 +7,9 @@ import { fetchSpliceAi, spliceAiVariant } from '../api/spliceai.ts'
 import { fetchTranscriptView, type TranscriptView } from '../api/ensemblViz.ts'
 import type { SourceResult } from '../api/http.ts'
 import { fetchMyVariant, fetchMyVariantVersion, type MyVariantResult } from '../api/myvariant.ts'
-import { fetchEnsemblRelease, fetchVepByHgvs, type VepResult } from '../api/vep.ts'
+import { fetchEnsemblRelease, fetchVepByHgvs, genomicHgvsFromCoords, type VepResult } from '../api/vep.ts'
 import { loadCSpec, loadDosageGenes, dosageForGene, cspecForGene } from '../data/reference.ts'
-import { genomeFromAccession, type Genome, type ParsedInput } from '../input/parseInput.ts'
+import { accessionForChrom, genomeFromAccession, queryHgvsOf, type Genome, type ParsedInput } from '../input/parseInput.ts'
 import { parseProteinChange, type PopulationData, type SmallEvidence } from './small.ts'
 import { selectTranscript, type TranscriptChoice } from './transcript.ts'
 
@@ -38,6 +38,8 @@ export interface SmallAnalysis {
   /** エクソン構造・ドメイン（可視化用） */
   view?: SourceResult<TranscriptView & { domainError?: string }>
   sources: SourceRecord[]
+  /** 入力の表記を書き換えて解決した場合などの説明 */
+  notes?: string[]
   /** 解析を続行できなかった理由 */
   fatal?: string
 }
@@ -60,28 +62,112 @@ export function populationFrom(mv: SourceResult<MyVariantResult>, gnomadVersion?
   return mv
 }
 
-async function resolveAllele(p: ParsedInput): Promise<{ allele: RegistryAllele | null; candidates: number; fatal?: string; rec?: SourceRecord }> {
-  let r: SourceResult<RegistryAllele | RegistryAllele[]>
+interface AlleleResolution {
+  allele: RegistryAllele | null
+  candidates: number
+  fatal?: string
+  rec?: SourceRecord
+  /** 表記を書き換えて解決した場合の説明 */
+  notes?: string[]
+  /** VEP 経由で座標を確定した場合の追加記録 */
+  extraRecs?: SourceRecord[]
+}
+
+/**
+ * Allele Registry で解決できなかったときの回復経路。
+ * Ensembl VEP は HGVS の解釈が寛容（旧表記や古いバージョンも通る）なので、
+ * まず VEP で座標を確定させ、その座標の HGVS.g で Allele Registry を引き直す。
+ */
+async function recoverViaVep(hgvs: string, genome: Genome, registryError: string): Promise<AlleleResolution> {
+  const notes: string[] = []
+  let vep = await fetchVepByHgvs(hgvs, genome)
+  let used = hgvs
+
+  // 転写産物のバージョンが古いと Allele Registry も VEP も解決できない。
+  // バージョンを外すと現行版として解決できるため 1 度だけ試す。
+  if (vep.status === 'failed') {
+    const unversioned = hgvs.replace(/^((?:NM|NR|XM|XR)_\d+|ENST\d+)\.\d+:/, '$1:')
+    if (unversioned !== hgvs) {
+      const second = await fetchVepByHgvs(unversioned, genome)
+      if (second.status === 'ok') {
+        vep = second
+        used = unversioned
+        notes.push(
+          `参照配列 ${hgvs.split(':')[0]} はどちらのデータソースでも解決できなかったため、バージョンを外して現行版として解釈しました。バージョンが変わると c. の番号づけが変わることがあるため、HGVS.c を確認してください`,
+        )
+      }
+    }
+  }
+
+  const vepRec = rec(vep, null)
+  if (vep.status === 'failed' || !vep.data.coords)
+    return {
+      allele: null,
+      candidates: 0,
+      fatal: `ClinGen Allele Registry で解決できません: ${registryError}（Ensembl VEP でも座標を特定できませんでした）`,
+      extraRecs: [vepRec],
+      notes,
+    }
+
+  const acc = accessionForChrom(vep.data.coords.chrom, genome)
+  const g = acc ? genomicHgvsFromCoords(vep.data.coords, acc) : undefined
+  if (g) {
+    const retried = await fetchAlleleByHgvs(g)
+    if (retried.status === 'ok') {
+      notes.push(`${used} は Allele Registry で解決できなかったため、Ensembl VEP で座標を確定し ${g} として照会し直しました`)
+      return { allele: retried.data, candidates: 1, rec: rec(retried, null), extraRecs: [vepRec], notes }
+    }
+  }
+
+  return {
+    allele: null,
+    candidates: 0,
+    fatal: `ClinGen Allele Registry で解決できません: ${registryError}（Ensembl VEP の座標 ${vep.data.coords.chrom}:${vep.data.coords.pos} でも照会できませんでした）`,
+    extraRecs: [vepRec],
+    notes,
+  }
+}
+
+async function resolveAllele(p: ParsedInput, genome: Genome): Promise<AlleleResolution> {
+  let r: SourceResult<RegistryAllele | RegistryAllele[]> & { retriedWith?: string }
+  // 括弧内の遺伝子名やアミノ酸変化の併記を落とした、照会用の HGVS を使う
+  const hgvs = queryHgvsOf(p, genome)
   switch (p.kind) {
     case 'hgvs_c':
       if (!p.transcript) return { allele: null, candidates: 0, fatal: '転写産物（NM_…）付きの HGVS.c を入力してください。ゲノム HGVS・rsID・CAid でも解析できます' }
-      r = await fetchAlleleByHgvs(p.raw)
+      if (!hgvs) return { allele: null, candidates: 0, fatal: 'HGVS.c を照会用の表記に組み立てられません' }
+      r = await fetchAlleleByHgvs(hgvs)
       break
-    case 'hgvs_g': r = await fetchAlleleByHgvs(p.raw); break
+    case 'hgvs_g':
+      if (!hgvs) return { allele: null, candidates: 0, fatal: `染色体 ${p.chrom} を ${genome} の RefSeq アクセッションへ変換できません` }
+      r = await fetchAlleleByHgvs(hgvs)
+      break
     case 'caid': r = await fetchAlleleByCaid(p.caid); break
     case 'rsid': r = await fetchAllelesByRsId(p.rsId); break
     default: return { allele: null, candidates: 0, fatal: 'この入力は小変異エンジンの対象ではありません' }
   }
-  if (r.status === 'failed') return { allele: null, candidates: 0, fatal: `ClinGen Allele Registry で解決できません: ${r.error}`, rec: rec(r, null) }
+  if (r.status === 'failed') {
+    // 1 ソースの失敗で解析全体を止めず、VEP 経由での回復を試みる
+    if (hgvs) {
+      const recovered = await recoverViaVep(hgvs, genome, r.error)
+      if (recovered.allele) return recovered
+      return { ...recovered, rec: rec(r, null) }
+    }
+    return { allele: null, candidates: 0, fatal: `ClinGen Allele Registry で解決できません: ${r.error}`, rec: rec(r, null) }
+  }
   const list = Array.isArray(r.data) ? r.data : [r.data]
-  return { allele: list[0], candidates: list.length, rec: rec(r, null) }
+  const notes = r.retriedWith ? [`旧表記のため ${r.retriedWith} として照会しました`] : undefined
+  return { allele: list[0], candidates: list.length, rec: rec(r, null), ...(notes ? { notes } : {}) }
 }
 
 export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: string, transcriptHint?: string): Promise<SmallAnalysis> {
   const out: SmallAnalysis = { genome, allele: null, alleleCandidates: 0, vep: null, choice: null, evidence: null, sources: [] }
-  const res = await resolveAllele(p)
+  const res = await resolveAllele(p, genome)
   // Allele Registry は版情報を提供しないため、その旨を版欄に明示する（版欄を空にしない）
   if (res.rec) out.sources.push({ ...res.rec, version: 'API（版情報の提供なし・取得時刻で特定）' })
+  for (const r of res.extraRecs ?? []) out.sources.push(r)
+  const notes = [...(p.notes ?? []), ...(res.notes ?? [])]
+  if (notes.length > 0) out.notes = notes
   out.allele = res.allele
   out.alleleCandidates = res.candidates
   if (!res.allele) return { ...out, fatal: res.fatal }

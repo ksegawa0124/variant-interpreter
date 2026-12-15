@@ -119,6 +119,9 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
       <ErepoPanel erepo={a.erepo} auto={a.evidence ? result.classification : undefined} />
 
       {a.alleleCandidates > 1 &&<p className="warn">⚠ 入力に対応するアレルが {a.alleleCandidates} 件あります。先頭の {a.allele?.caid} を使用しています（多アレル部位は HGVS で指定してください）</p>}
+      {a.notes?.map((n) => (
+        <p key={n} className="warn">⚠ {n}</p>
+      ))}
       {a.fatal && <p className="warn" role="alert">⚠ {a.fatal}</p>}
 
       {a.evidence && (

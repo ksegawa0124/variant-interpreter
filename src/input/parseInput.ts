@@ -3,7 +3,7 @@
 export type Genome = 'GRCh38' | 'GRCh37'
 export type VariantType = 'snv' | 'del' | 'dup' | 'ins' | 'delins' | 'inv' | 'other'
 
-export type ParsedInput =
+export type ParsedInput = (
   | {
       kind: 'hgvs_c'
       raw: string
@@ -22,6 +22,8 @@ export type ParsedInput =
       chrom: string
       /** accession のバージョンから推定したアセンブリ。不明なら undefined。 */
       genome?: Genome
+      /** 入力が chr17:g.… 形式で、アクセッションを選択中のゲノムから補った場合 */
+      chromOnly?: boolean
       description: string
       variantType: VariantType
       lengthBp: number | null
@@ -51,6 +53,10 @@ export type ParsedInput =
       lengthBp: number
     }
   | { kind: 'unknown'; raw: string; reason: string }
+) & {
+  /** 照会の前に表記を書き換えた場合の説明（画面と警告欄に出す） */
+  notes?: string[]
+}
 
 // NC_0000NN.V の染色体・アセンブリ対応（GRCh38 / GRCh37）
 const CHROMS = [...Array.from({ length: 22 }, (_, i) => String(i + 1)), 'X', 'Y']
@@ -66,6 +72,17 @@ export function genomeFromAccession(accession: string): { chrom: string; genome?
   const ver = Number(m[2])
   const genome: Genome | undefined = ver === V38[idx] ? 'GRCh38' : ver === V37[idx] ? 'GRCh37' : undefined
   return { chrom, genome }
+}
+
+/**
+ * 染色体名から RefSeq のゲノム配列アクセッションを引く（chr17 → NC_000017.11）。
+ * 入力が chr17:g.… 形式でも HGVS.g として解析できるようにするために使う。
+ */
+export function accessionForChrom(chrom: string, genome: Genome): string | undefined {
+  const idx = CHROMS.indexOf(chrom.replace(/^chr/i, '').toUpperCase())
+  if (idx < 0) return undefined
+  const ver = genome === 'GRCh38' ? V38[idx] : V37[idx]
+  return `NC_0000${String(idx + 1).padStart(2, '0')}.${ver}`
 }
 
 export function normalizeChrom(c: string): string | null {
@@ -123,8 +140,59 @@ const isInFrameTandemDup = (t: VariantType, len: number | null) => t === 'dup' &
 
 const GENOME_ALIASES: Record<string, Genome> = { grch38: 'GRCh38', hg38: 'GRCh38', grch37: 'GRCh37', hg19: 'GRCh37' }
 
+/**
+ * 入力の表記ゆれを吸収する。ClinGen Allele Registry は HGVS の解釈が厳密で、
+ * 下記が混ざるだけで HTTP 400 / 500 を返し、バリアントを同定できなくなる。
+ * - 全角英数字・全角記号（日本語 IME 由来の "ｃ．７４３Ｇ＞Ａ"）
+ * - ゼロ幅文字・ノーブレークスペース（文書からの貼り付け由来）
+ * - 末尾のアミノ酸変化の併記（ClinVar / ERepo の表示名）
+ * - 前後の引用符
+ */
+export function normalizeRawInput(input: string): { text: string; notes: string[] } {
+  const notes: string[] = []
+  // NFKC で全角英数字・全角記号を半角へ寄せる（＞ → >、． → . など）
+  let text = input.normalize('NFKC')
+  if (text !== input) notes.push('全角文字を半角に変換しました')
+
+  const cleaned = text.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/[\u00A0\u3000\t]/g, ' ')
+  if (cleaned !== text) notes.push('不可視文字・特殊な空白を除去しました')
+  text = cleaned.trim().replace(/\s+/g, ' ')
+
+  const unquoted = text.replace(/^["'\u201C\u2018]+/, '').replace(/["'\u201D\u2019]+$/, '').trim()
+  if (unquoted !== text) notes.push('前後の引用符を除去しました')
+  text = unquoted
+
+  // 末尾のアミノ酸変化の併記（"… (p.Arg248Gln)"）は HGVS の解決には使わない
+  const stripped = text.replace(/\s*\(\s*p\.[^()]*\)\s*$/i, '').trim()
+  if (stripped !== text && stripped !== '') {
+    notes.push('末尾のアミノ酸変化の併記を取り除いて HGVS を解釈しました')
+    text = stripped
+  }
+
+  return { text, notes }
+}
+
 export function parseVariantInput(input: string): ParsedInput {
-  const raw = input.trim().replace(/\s+/g, ' ')
+  const { text, notes } = normalizeRawInput(input)
+  const parsed = parseNormalized(text)
+  if (notes.length === 0) return parsed
+  return { ...parsed, notes: [...(parsed.notes ?? []), ...notes] }
+}
+
+/**
+ * 外部 API へ渡す HGVS を組み立てる。括弧内の遺伝子名は Allele Registry が
+ * 解決できないため落とす（NM_000546.6(TP53):c.743G>A は HTTP 500 になる）。
+ */
+export function queryHgvsOf(p: ParsedInput, genome: Genome): string | undefined {
+  if (p.kind === 'hgvs_c') return p.transcript ? `${p.transcript}:c.${p.description}` : undefined
+  if (p.kind === 'hgvs_g') {
+    const acc = p.accession || accessionForChrom(p.chrom, genome)
+    return acc ? `${acc}:g.${p.description}` : undefined
+  }
+  return undefined
+}
+
+function parseNormalized(raw: string): ParsedInput {
   if (!raw) return { kind: 'unknown', raw, reason: '入力が空です' }
 
   let m = /^rs(\d+)$/i.exec(raw)
@@ -170,6 +238,26 @@ export function parseVariantInput(input: string): ParsedInput {
       end,
       cnvType: t === 'DEL' || t === 'DELETION' || t === 'LOSS' ? 'DEL' : 'DUP',
       lengthBp: end - start + 1,
+    }
+  }
+
+  // HGVS.g（染色体名）: chr17:g.7674220C>T / 17:g.7674220C>T
+  // アクセッションは選択中のリファレンスゲノムから補う（queryHgvsOf で解決する）
+  m = /^(?:chr)?(\d{1,2}|X|Y)\s*:\s*g\.(.+)$/i.exec(raw)
+  if (m) {
+    const chrom = normalizeChrom(m[1])
+    if (!chrom) return { kind: 'unknown', raw, reason: `対応外の染色体: ${m[1]}` }
+    const d = parseDescription(m[2])
+    return {
+      kind: 'hgvs_g',
+      raw,
+      accession: '',
+      chrom,
+      chromOnly: true,
+      description: m[2],
+      ...d,
+      inFrameTandemDupCandidate: false,
+      notes: ['染色体名のため、選択中のリファレンスゲノムの RefSeq アクセッションへ変換します'],
     }
   }
 
