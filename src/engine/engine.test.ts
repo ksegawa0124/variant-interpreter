@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { VepTranscriptConsequence } from '../api/vep.ts'
+import type { InSilicoScores, VepTranscriptConsequence } from '../api/vep.ts'
 import { parseClinvarCodon } from '../api/clinvarCodon.ts'
 import type { CSpecDoc } from '../data/convert.ts'
 import { populationFrom } from './gather.ts'
@@ -11,7 +11,7 @@ const ok = <T,>(source: string, data: T) => ({ status: 'ok' as const, source, ur
 const bad = (source: string) => ({ status: 'failed' as const, source, url: '', fetchedAt: '2026-10-29T00:00:00Z', error: 'timeout' })
 
 const tc = (over: Partial<VepTranscriptConsequence> = {}): VepTranscriptConsequence => ({
-  transcriptId: 'ENST1', geneSymbol: 'GENE', consequenceTerms: ['missense_variant'], canonical: true, domains: [], ...over,
+  transcriptId: 'ENST1', geneSymbol: 'GENE', consequenceTerms: ['missense_variant'], canonical: true, domains: [], inSilico: {}, ...over,
 })
 
 function evidence(over: Partial<SmallEvidence> = {}): SmallEvidence {
@@ -128,11 +128,25 @@ describe('PVS1 / PM4 / PM1 / BP7', () => {
     expect(state(inDomain, 'PM1')).toMatchObject({ state: 'met', strength: 'supporting' })
     expect(state(evidence({ transcript: tc({ domains: [{ db: 'Gene3D', name: 'x' }] }) }), 'PM1').state).toBe('not_met')
   })
-  it('BP7: スプライス予測が無ければ評価不可、あれば判定', () => {
-    const syn = tc({ consequenceTerms: ['synonymous_variant'] })
-    expect(state(evidence({ transcript: syn }), 'BP7').state).toBe('not_evaluable')
-    expect(state(evidence({ transcript: syn, splice: ok('SpliceAI', { maxDelta: 0.02 }) }), 'BP7').state).toBe('met')
-    expect(state(evidence({ transcript: syn, splice: ok('SpliceAI', { maxDelta: 0.5 }) }), 'BP7').state).toBe('not_met')
+  it('BP7: スプライスへの影響がなく、かつ保存されていないときのみ成立', () => {
+    const syn = (over: Partial<InSilicoScores> = {}) =>
+      tc({ consequenceTerms: ['synonymous_variant'], inSilico: { spliceAi: { maxDelta: 0.02, provider: 'ensembl-vep' }, phyloP100way: 0.2, ...over } })
+    expect(state(evidence({ transcript: syn() }), 'BP7').state).toBe('met')
+    // スプライスへの影響が否定できない
+    expect(state(evidence({ transcript: syn({ spliceAi: { maxDelta: 0.5, provider: 'ensembl-vep' } }) }), 'BP7').state).toBe('not_met')
+    // 保存されている塩基は BP7 にしない
+    expect(state(evidence({ transcript: syn({ phyloP100way: 4.2 }) }), 'BP7').state).toBe('not_met')
+    // 保存性は phyloP → GERP++ → Ensembl EPO の順でフォールバックする
+    expect(state(evidence({ transcript: syn({ phyloP100way: undefined, gerp: 1.0 }) }), 'BP7').state).toBe('met')
+    expect(state(evidence({ transcript: syn({ phyloP100way: undefined, gerp: 5.0 }) }), 'BP7').state).toBe('not_met')
+    expect(state(evidence({ transcript: syn({ phyloP100way: undefined }) }), 'BP7').state).toBe('not_evaluable')
+    // スプライス予測そのものが無ければ評価不可（エビデンスなしとは区別する）
+    expect(state(evidence({ transcript: tc({ consequenceTerms: ['synonymous_variant'] }) }), 'BP7').state).toBe('not_evaluable')
+    // スプライス領域内は対象外
+    const inSpliceRegion = tc({ consequenceTerms: ['synonymous_variant', 'splice_region_variant'], inSilico: { spliceAi: { maxDelta: 0.02, provider: 'ensembl-vep' }, phyloP100way: 0.2 } })
+    expect(state(evidence({ transcript: inSpliceRegion }), 'BP7').state).toBe('not_applicable')
+    // Broad の SpliceAI しか無い場合も使う（VEP のプラグインを一次、Broad を補完に）
+    expect(state(evidence({ transcript: tc({ consequenceTerms: ['synonymous_variant'], inSilico: { phyloP100way: 0.2 } }), splice: ok('SpliceAI', { maxDelta: 0.02 }) }), 'BP7').state).toBe('met')
   })
 })
 

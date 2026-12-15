@@ -114,6 +114,111 @@ export const REVEL_CALIBRATION = {
   benign: ReadonlyArray<{ max: number; strength: Strength }>
 }
 
+/**
+ * SpliceAI の delta score から強度を引く。強い順に並べ、最初に当てはまった強度を採用する。
+ * 0.2 / 0.5 / 0.8 は SpliceAI 論文および ClinGen SVI のスプライス暫定運用に準じる。
+ */
+export const SPLICEAI_CALIBRATION = {
+  pathogenic: [
+    { min: 0.8, strength: 'strong' },
+    { min: 0.5, strength: 'moderate' },
+    { min: 0.2, strength: 'supporting' },
+  ],
+  /** これ以下なら「スプライスへの影響なし」とみなす */
+  benignMax: 0.1,
+} as const satisfies { pathogenic: ReadonlyArray<{ min: number; strength: Strength }>; benignMax: number }
+
+/**
+ * AlphaMissense のクラス境界（likely_pathogenic ≧ 0.564 / likely_benign ≦ 0.34）。
+ * SVI の較正済み閾値ではないため、REVEL が無いときの代用に限り Supporting で頭打ちにする。
+ */
+export const ALPHAMISSENSE_CALIBRATION = {
+  pathogenicMin: 0.564,
+  benignMax: 0.34,
+  maxStrength: 'supporting',
+} as const satisfies { pathogenicMin: number; benignMax: number; maxStrength: Strength }
+
+/**
+ * SpliceAI の事前計算値が無いときの代替予測。
+ * MaxEntScan は ref → alt のスコア低下量で判断し、元の部位が弱い（ref が低い）場合は使わない。
+ * 代替予測は「影響あり」しか主張させない（低スコアを良性の根拠にしない）。
+ */
+export const SPLICE_FALLBACK = {
+  maxEntScanMinRef: 3.0,
+  maxEntScanDrop: [
+    { min: 6.0, strength: 'moderate' },
+    { min: 3.0, strength: 'supporting' },
+  ],
+  dbscSnvMin: 0.6,
+  maxStrength: 'supporting',
+} as const satisfies {
+  maxEntScanMinRef: number
+  maxEntScanDrop: ReadonlyArray<{ min: number; strength: Strength }>
+  dbscSnvMin: number
+  maxStrength: Strength
+}
+
+/**
+ * PP3 の上限強度。SVI は病的側の in silico 単独で Strong を超えないことを推奨する。
+ * 良性側（BP4）は Pejaver 2022 の較正表が Very Strong までを定めているため、
+ * 較正表そのものを上限とし、ここでは頭打ちにしない。
+ */
+export const PP3_MAX_STRENGTH: Strength = 'strong'
+
+/** BP7 で「保存されていない」とみなす上限。phyloP → GERP++ → Ensembl EPO の順に使う。 */
+export const BP7_CONSERVATION = { phyloPMax: 1.0, gerpMax: 2.0, ensemblMax: 2.0 } as const
+
+/** BP7 の対象にする consequence（スプライス領域内は除外する）。 */
+export const BP7_CONSEQUENCES: readonly string[] = ['synonymous_variant', 'intron_variant']
+export const SPLICE_REGION_CONSEQUENCES: readonly string[] = [
+  'splice_region_variant', 'splice_donor_5th_base_variant', 'splice_donor_region_variant',
+  'splice_polypyrimidine_tract_variant',
+]
+
+/**
+ * スプライス予測を主たる論点とする consequence。
+ * ここに該当しないバリアント（ミスセンスなど）では、スプライス予測が
+ * 低いことだけを根拠に BP4 を付けない。
+ */
+export const SPLICE_PRIMARY_CONSEQUENCES: readonly string[] = [
+  'splice_acceptor_variant', 'splice_donor_variant', 'splice_region_variant',
+  'splice_donor_5th_base_variant', 'splice_donor_region_variant', 'splice_polypyrimidine_tract_variant',
+  'intron_variant', 'synonymous_variant', 'stop_retained_variant',
+  '5_prime_UTR_variant', '3_prime_UTR_variant',
+]
+
+/**
+ * Broad の SpliceAI lookup で補完する価値がある consequence。
+ * ミスセンスやタンパク切断型は SpliceAI が無くても別の根拠で評価できるため呼ばない。
+ */
+export const SPLICE_LOOKUP_CONSEQUENCES: readonly string[] = [
+  'synonymous_variant', 'intron_variant', 'splice_region_variant', 'splice_donor_5th_base_variant',
+  'splice_donor_region_variant', 'splice_polypyrimidine_tract_variant', 'splice_acceptor_variant', 'splice_donor_variant',
+]
+
+/**
+ * タンパク切断型。PVS1 の領域であり、in silico 予測は根拠にしない
+ * （SpliceAI が常に取れるため、放置すると BP4 が誤って付く）。
+ */
+export const TRUNCATING_CONSEQUENCES: readonly string[] = [
+  'transcript_ablation', 'stop_gained', 'frameshift_variant', 'start_lost',
+]
+
+/** 強い順。強度の比較・上限の適用に使う。 */
+const STRENGTH_ORDER: readonly Strength[] = ['supporting', 'moderate', 'strong', 'very_strong', 'standalone']
+
+/** 2 つの強度のうち強いほうを返す。 */
+export function strongerOf(a?: Strength, b?: Strength): Strength | undefined {
+  if (!a) return b
+  if (!b) return a
+  return STRENGTH_ORDER.indexOf(a) >= STRENGTH_ORDER.indexOf(b) ? a : b
+}
+
+/** 強度に上限を課す。 */
+export function capStrength(s: Strength, max: Strength): Strength {
+  return STRENGTH_ORDER.indexOf(s) > STRENGTH_ORDER.indexOf(max) ? max : s
+}
+
 /** PVS1 の候補になる VEP consequence。 */
 export const LOF_CONSEQUENCES: readonly string[] = [
   'stop_gained', 'frameshift_variant', 'splice_donor_variant', 'splice_acceptor_variant', 'start_lost', 'transcript_ablation',

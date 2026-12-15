@@ -7,8 +7,9 @@ import { fetchSpliceAi, spliceAiVariant } from '../api/spliceai.ts'
 import { fetchTranscriptView, type TranscriptView } from '../api/ensemblViz.ts'
 import type { SourceResult } from '../api/http.ts'
 import { fetchMyVariant, fetchMyVariantVersion, type MyVariantResult } from '../api/myvariant.ts'
-import { fetchEnsemblRelease, fetchVepByHgvs, genomicHgvsFromCoords, type VepResult } from '../api/vep.ts'
+import { fetchEnsemblRelease, fetchVepByHgvs, genomicHgvsFromCoords, spliceAiOf, type VepResult } from '../api/vep.ts'
 import { loadCSpec, loadDosageGenes, dosageForGene, cspecForGene } from '../data/reference.ts'
+import { SPLICE_LOOKUP_CONSEQUENCES } from './rules.ts'
 import { accessionForChrom, genomeFromAccession, queryHgvsOf, type Genome, type ParsedInput } from '../input/parseInput.ts'
 import { parseProteinChange, type PopulationData, type SmallEvidence } from './small.ts'
 import { selectTranscript, type TranscriptChoice } from './transcript.ts'
@@ -226,18 +227,24 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
     }
   }
 
-  // SpliceAI は BP7（同義置換）の判定にだけ使う。公開 API の利用上限に配慮し、それ以外の変異型では呼ばない
+  // SpliceAI は Ensembl VEP のプラグインから取得する（1 回のリクエストで済み、
+  // 転写産物に付かない場合も他の転写産物の値を流用できる）。
+  // Broad の lookup API は、VEP に事前計算値が無く、かつスプライスが論点になる
+  // 変異型のときだけ補完として呼ぶ（公開 API の利用上限に配慮する）。
+  const vepSplice = choice?.tc.inSilico.spliceAi ?? spliceAiOf(vep.data)
+  if (choice && vepSplice && !choice.tc.inSilico.spliceAi) choice.tc.inSilico.spliceAi = vepSplice
   let splice: SourceResult<{ maxDelta: number }> = {
-    status: 'failed', source: 'SpliceAI lookup (Broad)', url: '', fetchedAt: new Date().toISOString(), error: 'この変異型ではスプライス予測を取得していません',
+    status: 'failed', source: 'SpliceAI lookup (Broad)', url: '', fetchedAt: new Date().toISOString(),
+    error: vepSplice ? 'Ensembl VEP のプラグインから取得済みのため照会していません' : 'この変異型ではスプライス予測を取得していません',
   }
-  if (choice?.tc.consequenceTerms.includes('synonymous_variant')) {
+  if (!vepSplice && choice?.tc.consequenceTerms.some((t) => SPLICE_LOOKUP_CONSEQUENCES.includes(t))) {
     const sv = chrom ? spliceAiVariant(chrom, g) : null
     if (sv) {
       const sp = await fetchSpliceAi(effGenome, sv)
       splice = sp
       out.sources.push(rec(sp, sp.status === 'ok' ? `SpliceAI（Broad lookup）distance ${sp.data.distance}, mask 0${sp.data.source ? `, ${sp.data.source}` : ''}` : null))
     } else {
-      splice = { ...splice, error: 'SNV 以外の同義置換は SpliceAI 照会に未対応です' }
+      splice = { ...splice, error: 'SNV 以外は SpliceAI 照会に未対応です' }
     }
   }
 

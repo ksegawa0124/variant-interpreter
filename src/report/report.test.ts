@@ -10,7 +10,7 @@ const src = (name: string, version: string | null, status: 'ok' | 'failed' = 'ok
 const NOW = new Date('2026-10-30T04:00:00Z')
 
 const evidence: SmallEvidence = {
-  gene: 'GENE', transcript: { transcriptId: 'ENST1', consequenceTerms: ['missense_variant'], canonical: true, hgvsc: 'ENST1:c.1A>G', hgvsp: 'ENSP1:p.Met1Val', domains: [] },
+  gene: 'GENE', transcript: { transcriptId: 'ENST1', consequenceTerms: ['missense_variant'], canonical: true, hgvsc: 'ENST1:c.1A>G', hgvsp: 'ENSP1:p.Met1Val', domains: [], inSilico: {} },
   population: ok('gnomAD', { present: false, dataset: 'gnomAD', version: '2.1.1' }), revel: ok('REVEL', 0.95),
   splice: { status: 'failed', source: 'SpliceAI', url: '', fetchedAt: '', error: '未接続' }, clinvarCodon: ok('ClinVar', []), dosage: ok('Dosage', null), cspec: [],
 }

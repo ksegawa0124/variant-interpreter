@@ -4,10 +4,13 @@ import type { SourceResult } from '../api/http.ts'
 import type { VepTranscriptConsequence } from '../api/vep.ts'
 import type { CSpecCode, CSpecDoc, DosageEntry } from '../data/convert.ts'
 import {
-  CSPEC_STRENGTH, INFRAME_CONSEQUENCES, LOF_CONSEQUENCES, PM1_DOMAIN_DBS,
-  REVEL_CALIBRATION, SMALL_CODES, STANDALONE_CODE, STRENGTH_LABEL, STRENGTH_POINTS, THRESHOLDS, classifyPoints,
+  BP7_CONSEQUENCES, BP7_CONSERVATION, CSPEC_STRENGTH, INFRAME_CONSEQUENCES, PP3_MAX_STRENGTH,
+  LOF_CONSEQUENCES, PM1_DOMAIN_DBS, SMALL_CODES, SPLICE_REGION_CONSEQUENCES, STANDALONE_CODE,
+  STRENGTH_LABEL, STRENGTH_POINTS, THRESHOLDS, capStrength, classifyPoints, strongerOf,
   type ClassTier, type Strength,
 } from './rules.ts'
+import { inSilicoLines } from './insilico.ts'
+import type { InSilicoScores } from '../api/vep.ts'
 
 // ---------- 入力 ----------
 
@@ -148,6 +151,23 @@ function base(id: string): CodeEvaluation {
   return { id, state: 'not_met', strength: def.defaultStrength, reason: '', notes: [], vcepNotApplicable: false, sources: [] }
 }
 
+/**
+ * in silico スコアを統合する。Ensembl VEP のプラグインを一次とし、
+ * 欠けている分だけ MyVariant.info の REVEL と Broad の SpliceAI で補う。
+ */
+export function mergeInSilico(ev: SmallEvidence): InSilicoScores {
+  const out: InSilicoScores = { ...(ev.transcript?.inSilico ?? {}) }
+  if (out.revel === undefined && ev.revel.status === 'ok' && ev.revel.data !== undefined) out.revel = ev.revel.data
+  if (!out.spliceAi && ev.splice.status === 'ok') out.spliceAi = { maxDelta: ev.splice.data.maxDelta, provider: 'broad' }
+  return out
+}
+
+/** 補完ソースのうち、取得に失敗したもの（スコア不在と取得失敗を区別するため）。 */
+const fetchFailures = (ev: SmallEvidence) => ({
+  missense: ev.revel.status === 'failed',
+  splice: ev.splice.status === 'failed',
+})
+
 // ---------- 個別コードの自動判定 ----------
 
 function evalFreq(id: 'BA1' | 'BS1', ev: SmallEvidence, threshold: number): CodeEvaluation {
@@ -188,29 +208,86 @@ function evalPM2(ev: SmallEvidence): CodeEvaluation {
   return { ...e, state: met ? 'met' : 'not_met', reason: `${f.label} ${fmtAf(f.af)} ${met ? '≤' : '>'} 閾値 ${THRESHOLDS.pm2Af}` }
 }
 
-function evalInSilico(id: 'PP3' | 'BP4', ev: SmallEvidence): CodeEvaluation {
+/**
+ * PP3 / BP4。ミスセンス予測とスプライス予測を独立に評価し（insilico.ts）、
+ * - PP3: いずれかの線が病的なら、最も強い強度で適用する
+ * - BP4: 病的側の線が 1 本も無く、かつ「主たる論点の線」が良性のときだけ適用する
+ * 取得できなかった線があるときは、評価不可／要確認として人の判断に委ねる。
+ */
+function evalInSilico(id: 'PP3' | 'BP4', ev: SmallEvidence, pp3Met: boolean): CodeEvaluation {
   const e = base(id)
-  e.sources = ['REVEL (MyVariant.info / dbNSFP)']
-  if (!isMissense(ev.transcript)) return { ...e, state: 'not_applicable', reason: 'ミスセンス以外には適用しない（スプライス変異への PP3 は未対応。SpliceAI は BP7 のみに使用）' }
-  if (ev.revel.status === 'failed') return { ...e, state: 'not_evaluable', reason: failedReason(ev.revel) }
-  const r = ev.revel.data
-  if (r === undefined) return { ...e, state: 'no_evidence', reason: 'REVEL スコアなし' }
-  const tier = id === 'PP3'
-    ? REVEL_CALIBRATION.pathogenic.find((t) => r >= t.min)
-    : REVEL_CALIBRATION.benign.find((t) => r <= t.max)
-  if (!tier) return { ...e, state: 'not_met', reason: `REVEL ${r.toFixed(3)}（較正上の判定域外）` }
-  return { ...e, state: 'met', strength: tier.strength, reason: `REVEL ${r.toFixed(3)} → 較正上 ${STRENGTH_LABEL[tier.strength]}`, notes: ['Pejaver 2022 の較正閾値'] }
+  const lines = inSilicoLines(ev.transcript, mergeInSilico(ev), fetchFailures(ev))
+  if (lines.length === 0)
+    return { ...e, state: 'not_applicable', reason: has(ev.transcript, LOF_CONSEQUENCES) ? 'タンパク切断型のため in silico 予測は根拠にしない（PVS1 で評価する）' : 'in silico 予測の対象となる変異型ではない' }
+
+  e.sources = [...new Set(lines.flatMap((l) => l.sources))]
+  e.notes = [...new Set(lines.flatMap((l) => l.notes))]
+  const detail = (l: (typeof lines)[number]) => `${l.label}: ${l.reason}`
+  const unevaluable = lines.filter((l) => l.status === 'unevaluable')
+  const pathogenic = lines.filter((l) => l.status === 'pathogenic')
+  const needsReview = lines.some((l) => l.needsReview)
+
+  // 「スコアが無い」のか「取得に失敗した」のかは、主たる論点の線で判断する
+  const primary = lines.filter((l) => l.primary)
+  const deciding = primary.length ? primary : lines
+  const noScoreOnly = deciding.filter((l) => l.status === 'unevaluable').every((l) => l.noScore)
+
+  if (id === 'PP3') {
+    if (pathogenic.length > 0) {
+      const strength = capStrength(pathogenic.reduce<Strength | undefined>((a, l) => strongerOf(a, l.strength), undefined)!, PP3_MAX_STRENGTH)
+      return { ...e, state: 'met', strength, reason: pathogenic.map(detail).join(' / '), notes: [...e.notes, ...(needsReview ? ['予測器の扱いに要確認の事情があります。根拠を確認のうえ採用してください'] : [])] }
+    }
+    if (unevaluable.length === lines.length)
+      return { ...e, state: noScoreOnly ? 'no_evidence' : 'not_evaluable', reason: unevaluable.map(detail).join(' / ') }
+    return { ...e, state: 'not_met', reason: lines.map(detail).join(' / '), notes: [...e.notes, ...(unevaluable.length ? ['一部の予測を取得できていません（エビデンスなしとは異なります）'] : [])] }
+  }
+
+  // BP4
+  if (pp3Met) return { ...e, state: 'not_applicable', reason: 'PP3 が成立するため BP4 は適用しない' }
+  if (pathogenic.length > 0) return { ...e, state: 'not_met', reason: `病的側の予測があるため適用しない（${pathogenic.map(detail).join(' / ')}）` }
+  const eligible = primary
+  if (eligible.length === 0)
+    return { ...e, state: 'not_applicable', reason: 'このバリアントにとって主たる論点の予測が良性側の根拠にならない（ミスセンスのスプライス予測のみ等）' }
+  const benign = eligible.filter((l) => l.status === 'benign')
+  if (benign.length > 0) {
+    // 良性側は較正表（Pejaver 2022）が上限を定めているため、ここでは頭打ちにしない
+    const strength = benign.reduce<Strength | undefined>((a, l) => strongerOf(a, l.strength), undefined)!
+    return { ...e, state: 'met', strength, reason: benign.map(detail).join(' / '), notes: [...e.notes, ...(unevaluable.length ? ['取得できていない予測があります。根拠を確認のうえ採用してください'] : [])] }
+  }
+  if (eligible.every((l) => l.status === 'unevaluable'))
+    return { ...e, state: noScoreOnly ? 'no_evidence' : 'not_evaluable', reason: eligible.map(detail).join(' / ') }
+  return { ...e, state: 'not_met', reason: eligible.map(detail).join(' / ') }
 }
 
+/**
+ * BP7。同義置換・イントロンのうち、スプライスに影響せず、かつ保存されていないもの。
+ * 保存性は phyloP100way → GERP++ → Ensembl EPO の順でフォールバックする
+ * （dbNSFP が収録しない深部イントロンでも評価できるようにするため）。
+ */
 function evalBP7(ev: SmallEvidence): CodeEvaluation {
   const e = base('BP7')
   const tc = ev.transcript
-  if (!has(tc, ['synonymous_variant'])) return { ...e, state: 'not_applicable', reason: '同義置換ではない' }
-  e.sources = ['SpliceAI']
-  if (ev.splice.status === 'failed') return { ...e, state: 'not_evaluable', reason: `スプライス影響を確認できないため評価不可（${failedReason(ev.splice)}）` }
-  const d = ev.splice.data.maxDelta
-  const met = d < 0.1
-  return { ...e, state: met ? 'met' : 'not_met', reason: `SpliceAI 最大 Δ ${d.toFixed(2)} ${met ? '<' : '≥'} 0.1` }
+  if (!has(tc, BP7_CONSEQUENCES)) return { ...e, state: 'not_applicable', reason: '同義置換・イントロンのバリアントではない' }
+  if (has(tc, SPLICE_REGION_CONSEQUENCES)) return { ...e, state: 'not_applicable', reason: 'スプライス領域内のため BP7 の対象外' }
+
+  const scores = mergeInSilico(ev)
+  const splice = inSilicoLines(tc, scores, fetchFailures(ev)).find((l) => l.label === 'スプライス予測')
+  e.sources = splice?.sources ?? ['Ensembl VEP プラグイン']
+  e.notes = splice?.notes ?? []
+  if (!splice || splice.status === 'unevaluable')
+    return { ...e, state: 'not_evaluable', reason: `スプライスへの影響を確認できないため評価不可（${splice?.reason ?? 'スプライス予測なし'}）` }
+  if (splice.status !== 'benign') return { ...e, state: 'not_met', reason: `スプライスへの影響がないとは言えない（${splice.reason}）` }
+
+  const s = scores
+  const cons =
+    s.phyloP100way !== undefined ? { value: s.phyloP100way, max: BP7_CONSERVATION.phyloPMax, label: 'phyloP100way' }
+    : s.gerp !== undefined ? { value: s.gerp, max: BP7_CONSERVATION.gerpMax, label: 'GERP++' }
+    : s.ensemblConservation !== undefined ? { value: s.ensemblConservation, max: BP7_CONSERVATION.ensemblMax, label: 'Ensembl 保存性 (EPO)' }
+    : undefined
+  if (!cons) return { ...e, state: 'not_evaluable', reason: `保存性スコア（phyloP / GERP++ / Ensembl EPO）を取得できないため評価不可（${splice.reason}）` }
+  if (cons.value > cons.max)
+    return { ...e, state: 'not_met', reason: `${splice.reason} だが ${cons.label} ${cons.value.toFixed(2)} > ${cons.max} で保存されている` }
+  return { ...e, state: 'met', reason: `${splice.reason}、${cons.label} ${cons.value.toFixed(2)} ≤ ${cons.max}（保存されていない）` }
 }
 
 function evalPM4(ev: SmallEvidence): CodeEvaluation {
@@ -333,9 +410,10 @@ export function autoEvaluate(ev: SmallEvidence): CodeEvaluation[] {
     bs1.reason += '（BA1 が成立するため重複して計上しない）'
   }
   const ps1 = evalCodon('PS1', ev, false)
+  const pp3 = evalInSilico('PP3', ev, false)
   const byId: Record<string, CodeEvaluation> = {
     PVS1: evalPVS1(ev), PS1: ps1, PM5: evalCodon('PM5', ev, ps1.state === 'met'), PM1: evalPM1(ev), PM2: evalPM2(ev), PM4: evalPM4(ev),
-    PP3: evalInSilico('PP3', ev), BA1: ba1, BS1: bs1, BS2: evalBS2(ev), BP4: evalInSilico('BP4', ev), BP7: evalBP7(ev),
+    PP3: pp3, BA1: ba1, BS1: bs1, BS2: evalBS2(ev), BP4: evalInSilico('BP4', ev, pp3.state === 'met'), BP7: evalBP7(ev),
   }
   return SMALL_CODES.map((def) => {
     const e = byId[def.id] ?? { ...base(def.id), state: 'manual' as const, reason: '人が入力' }
