@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { parseVariantInput, type Genome } from './input/parseInput.ts'
 import { routeInput, type Engine } from './input/route.ts'
 import { analyzeSmall, type SmallAnalysis } from './engine/gather.ts'
@@ -40,9 +40,19 @@ function App() {
   const [variant, setVariant] = useState('')
   const [submitted, setSubmitted] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<{ stage: string; index: number; total: number } | null>(null)
+  const [elapsed, setElapsed] = useState(0)
+  const [formOpen, setFormOpen] = useState(true)
   const [analysis, setAnalysis] = useState<SmallAnalysis | null>(null)
   const [cnv, setCnv] = useState<CnvAnalysis | null>(null)
   const [cnvError, setCnvError] = useState<string | null>(null)
+
+  // 解析中は経過秒を出す（外部 API 待ちが 20 秒を超えることがあるため）
+  useEffect(() => {
+    if (!busy) return
+    const t = setInterval(() => setElapsed((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [busy])
 
   const parsed = useMemo(() => parseVariantInput(variant), [variant])
   const route = useMemo(() => routeInput(parsed, genome, settings), [parsed, genome, settings])
@@ -71,6 +81,10 @@ function App() {
         </div>
         <p>ClinGen 公開リソースに基づく遺伝子バリアント解釈支援（開発中: Phase 9）</p>
 
+        <details className="input-block" open={formOpen} onToggle={(e) => setFormOpen((e.currentTarget as HTMLDetailsElement).open)}>
+        <summary>
+          {submitted && !formOpen ? <>入力: <strong>{submitted}</strong>　（開いて変更）</> : '入力'}
+        </summary>
         <form
           className="home-form"
           onSubmit={(e) => {
@@ -81,11 +95,14 @@ function App() {
             setAnalysis(null)
             setCnv(null)
             setCnvError(null)
+            setProgress(null)
+            setElapsed(0)
+            setFormOpen(false)
             if (route.engine === 'cnv') {
               const t = toCnvRegion(parsed, genome)
               if ('error' in t) return setCnvError(t.error)
               setBusy(true)
-              analyzeCnv(t.region, route.genome ?? t.genome)
+              analyzeCnv(t.region, route.genome ?? t.genome, (stage, index, total) => setProgress({ stage, index, total }))
                 .then(setCnv)
                 .catch((err) => setCnvError(`予期しないエラー: ${err}`))
                 .finally(() => setBusy(false))
@@ -93,7 +110,9 @@ function App() {
             }
             if (route.engine !== 'small') return
             setBusy(true)
-            analyzeSmall(parsed, genome, gene.trim() || undefined, transcript.trim() || undefined)
+            analyzeSmall(parsed, genome, gene.trim() || undefined, transcript.trim() || undefined, (stage, index, total) =>
+              setProgress({ stage, index, total }),
+            )
               .then(setAnalysis)
               .catch((err) => setAnalysis({ genome, allele: null, alleleCandidates: 0, vep: null, choice: null, evidence: null, sources: [], fatal: `予期しないエラー: ${err}` }))
               .finally(() => setBusy(false))
@@ -139,6 +158,7 @@ function App() {
             解析
           </button>
         </form>
+        </details>
 
         {variant.trim() && (
           <section className="detect" aria-live="polite">
@@ -161,7 +181,18 @@ function App() {
           </section>
         )}
 
-        {busy && <p className="muted" role="status">解析中…（外部 API を呼び出しています）</p>}
+        {busy && (
+          <div className="progress" role="status" aria-live="polite">
+            <p>
+              <span className="spinner" aria-hidden="true" />
+              解析中… {progress ? `${progress.index}/${progress.total}` : ''}　{progress?.stage ?? '外部 API を呼び出しています'}
+              <span className="muted">　{elapsed} 秒</span>
+            </p>
+            <div className="bar" aria-hidden="true">
+              <span style={{ width: `${progress ? (progress.index / progress.total) * 100 : 5}%` }} />
+            </div>
+          </div>
+        )}
         {submitted && !busy && route.engine === 'small' && analysis && <SmallResultView key={submitted} a={analysis} input={submitted} />}
         {cnvError && <p className="warn" role="alert">⚠ {cnvError}</p>}
         {submitted && !busy && route.engine === 'cnv' && cnv && <CnvResultView key={submitted} a={cnv} />}

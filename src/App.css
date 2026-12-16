@@ -163,3 +163,67 @@ summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
 .change-table { border-collapse: collapse; font-size: 0.85em; margin: 0.5rem 0; }
 .change-table th, .change-table td { border: 1px solid #8884; padding: 0.15rem 0.6rem; text-align: left; }
 .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+
+/* ---- 入力の折りたたみ ---- */
+.input-block > summary { list-style: none; cursor: default; font-weight: 400; }
+.input-block:not([open]) > summary {
+  cursor: pointer;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  word-break: break-all;
+}
+.input-block:not([open]) > summary:hover { border-color: var(--muted); }
+.input-block[open] > summary { display: none; }
+
+/* ---- 解析中の進捗 ---- */
+.progress { margin: 16px 0; }
+.progress p { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 6px; }
+.progress .bar { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; }
+.progress .bar > span { display: block; height: 100%; background: #2563eb; transition: width 0.4s ease; }
+.spinner {
+  width: 14px; height: 14px; border-radius: 50%;
+  border: 2px solid var(--border); border-top-color: #2563eb;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* ---- 採点チップ ---- */
+.code-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.code-chips .chip { margin: 0; text-decoration: none; color: inherit; font-weight: 600; }
+.code-chips .chip:hover { border-color: currentColor; }
+.chip-pathogenic { border-color: #b4231880; color: #b42318; }
+.chip-benign { border-color: #1a7f4b80; color: #1a7f4b; }
+.chip-todo { border-color: var(--warn); color: var(--warn); }
+@media (prefers-color-scheme: dark) {
+  .chip-pathogenic { color: #ff9a92; }
+  .chip-benign { color: #6fd3a1; }
+}
+
+/* ---- エビデンスのグループ ---- */
+.code-group { margin: 16px 0; }
+.code-group h4 { margin: 0 0 2px; font-size: 1rem; }
+.code-group > .muted { margin: 0 0 8px; font-size: 0.85rem; }
+details.code-group > summary { font-size: 1rem; }
+.more-notes > summary { font-size: 0.8rem; font-weight: 400; color: var(--muted); margin-bottom: 2px; }
+.more-notes { margin: 4px 0 0; }
+
+/* 要確認の項目は薄くしない（次にやることなので目立たせる） */
+.code-card.state-candidate, .code-card.state-manual { opacity: 1; }
+.code-card.state-candidate { border-color: var(--warn); }
+
+/* ---- データソース ---- */
+.source-block { margin-top: 20px; }
+.source-block > summary { font-size: 1rem; }
+
+/* ---- 画面が狭いとき ---- */
+@media (max-width: 600px) {
+  main { padding: 16px 12px; }
+  h1 { font-size: 1.4rem; }
+  .variant-head dl { grid-template-columns: 1fr; gap: 0 0; }
+  .variant-head dt { margin-top: 6px; font-size: 0.8rem; }
+  .cards { grid-template-columns: 1fr; }
+  .sources { font-size: 0.78rem; }
+  .sources th, .sources td { padding: 4px; }
+}

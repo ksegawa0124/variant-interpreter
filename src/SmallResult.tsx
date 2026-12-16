@@ -6,7 +6,7 @@ import { PM1_DOMAIN_DBS, SMALL_CODES, STRENGTH_LABEL, STRENGTH_POINTS, THRESHOLD
 import { ErepoPanel } from './ErepoPanel.tsx'
 import { TranscriptViz } from './viz/TranscriptViz.tsx'
 import type { SmallAnalysis } from './engine/gather.ts'
-import { autoEvaluate, scoreSmall, type CodeEvaluation, type EvalState, type ManualMap } from './engine/small.ts'
+import { autoEvaluate, scoreSmall, type CodeEvaluation, type EvalState, type ManualMap, type ScoredCode } from './engine/small.ts'
 
 const STATE_LABEL: Record<EvalState, string> = {
   met: '該当',
@@ -22,6 +22,38 @@ const CLASS_JA = { Pathogenic: '病的', 'Likely Pathogenic': '病的の可能�
 const CLASS_KEY = { Pathogenic: 'p', 'Likely Pathogenic': 'lp', VUS: 'vus', 'Likely Benign': 'lb', Benign: 'b' } as const
 
 const STRENGTHS: Strength[] = ['supporting', 'moderate', 'strong', 'very_strong', 'standalone']
+
+/** カードに直接出す注記の件数。これを超えた分は折りたたむ。 */
+const NOTE_PREVIEW = 2
+
+/**
+ * エビデンスカードの並べ方。
+ * 1) 自動で成立したもの 2) 人の確認・入力が要るもの 3) それ以外。
+ * 半自動運用では 2) が「次にやること」なので、既定で開いて先に出す。
+ *
+ * 分類は自動判定の状態だけで決める。手動で採用してもカードが別の節へ
+ * 動かないようにするため（チェックした直後に対象が飛ぶと操作しづらい）。
+ */
+type Group = 'auto' | 'todo' | 'off'
+
+function groupOf(ev: CodeEvaluation): Group {
+  if (ev.vcepNotApplicable) return 'off'
+  if (ev.state === 'met') return 'auto'
+  if (ev.state === 'candidate' || ev.state === 'manual' || ev.state === 'not_evaluable') return 'todo'
+  return 'off'
+}
+
+const GROUP_TITLE: Record<Group, string> = {
+  auto: '自動判定で成立した根拠',
+  todo: '確認・入力が必要',
+  off: '該当しなかった項目',
+}
+
+const GROUP_NOTE: Record<Group, string> = {
+  auto: '公開データから自動で成立した項目です。',
+  todo: '自動では判定できない項目です。資料を確認して採否と強度を入力してください（評価不可はデータを取得できなかったものです）。採用したものは上の合計点に反映されます。',
+  off: '自動判定で成立しなかった、または適用対象外の項目です。',
+}
 
 function ManualControl({ ev, manual, onChange }: { ev: CodeEvaluation; manual: ManualMap; onChange: (m: ManualMap) => void }) {
   const m = manual[ev.id]
@@ -54,7 +86,7 @@ function CodeCard({ ev, points, counted, manual, onChange, links }: { ev: CodeEv
   const def = SMALL_CODES.find((c) => c.id === ev.id)!
   const interactive = !ev.vcepNotApplicable && (ev.state === 'candidate' || ev.state === 'manual')
   return (
-    <article className={`code-card state-${ev.state}${counted ? ' counted' : ''}${ev.vcepNotApplicable ? ' vcep-na' : ''}`}>
+    <article id={`code-${ev.id}`} className={`code-card state-${ev.state}${counted ? ' counted' : ''}${ev.vcepNotApplicable ? ' vcep-na' : ''}`}>
       <header>
         <strong>{ev.id}</strong>
         <span className={`dir ${def.direction}`}>{def.direction === 'pathogenic' ? '病的' : '良性'}</span>
@@ -71,9 +103,17 @@ function CodeCard({ ev, points, counted, manual, onChange, links }: { ev: CodeEv
           ⚙ {ev.override.message}
         </p>
       )}
-      {ev.notes.map((n) => (
+      {ev.notes.slice(0, NOTE_PREVIEW).map((n) => (
         <p key={n} className="note">{n}</p>
       ))}
+      {ev.notes.length > NOTE_PREVIEW && (
+        <details className="more-notes">
+          <summary>参照値・注記をあと {ev.notes.length - NOTE_PREVIEW} 件表示</summary>
+          {ev.notes.slice(NOTE_PREVIEW).map((n) => (
+            <p key={n} className="note">{n}</p>
+          ))}
+        </details>
+      )}
       {links.length > 0 && (
         <p className="source-links">出典: {links.map((l, i) => <span key={l.href}>{i > 0 && ' / '}<a href={l.href} target="_blank" rel="noreferrer">{l.label}</a></span>)}</p>
       )}
@@ -87,16 +127,37 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
   const evals = useMemo(() => (a.evidence ? autoEvaluate(a.evidence) : []), [a.evidence])
   const result = useMemo(() => scoreSmall(evals, manual), [evals, manual])
   const buildReport = useCallback(() => buildSmallReport(a, result, manual, input), [a, result, manual, input])
+
+  const grouped = useMemo(() => {
+    const out: Record<Group, Array<{ ev: CodeEvaluation; scored: ScoredCode }>> = { auto: [], todo: [], off: [] }
+    for (const ev of result.evaluations) {
+      const scored = result.scored.find((x) => x.id === ev.id)!
+      out[groupOf(ev)].push({ ev, scored })
+    }
+    return out
+  }, [result])
+  // 入力待ちの件数は「まだ採点に入っていないもの」だけ数える
+  const todo = useMemo(() => grouped.todo.filter(({ scored }) => !scored.counted), [grouped.todo])
+  const counted = useMemo(
+    () => result.scored.filter((x) => x.counted).map((scored) => ({
+      id: scored.id,
+      direction: SMALL_CODES.find((c) => c.id === scored.id)!.direction,
+      label: STRENGTH_LABEL[scored.strength],
+      points: scored.points,
+    })),
+    [result.scored],
+  )
   const tc = a.evidence?.transcript
   const pop = a.evidence?.population
+  const failedSources = a.sources.filter((x) => x.status === 'failed').length
 
   const domainNames = [...new Set((tc?.domains ?? []).filter((d) => PM1_DOMAIN_DBS.includes(d.db)).map((d) => `${d.db}:${d.name}`))]
-  const consequence =tc?.consequenceTerms.join(', ') ?? '—'
+  const consequence = tc?.consequenceTerms.join(', ') ?? '—'
   const freq =
     pop?.status === 'ok'
       ? pop.data.present && pop.data.af !== undefined
-        ? `gnomAD ${pop.data.version ? 'v' + pop.data.version : '版不明'} 頻度 ${pop.data.af.toExponential(2)}（ホモ接合 ${pop.data.hom ?? '不明'}）`
-        : `gnomAD ${pop.data.version ? 'v' + pop.data.version : '版不明'} に記載なし`
+        ? `gnomAD ${pop.data.version ?? '版不明'} 頻度 ${pop.data.af.toExponential(2)}（ホモ接合 ${pop.data.hom ?? '不明'}）`
+        : `gnomAD ${pop.data.version ?? '版不明'} に記載なし`
       : pop
         ? '集団頻度: 取得失敗'
         : ''
@@ -135,6 +196,17 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
             <span className="muted">病的 +{result.pathogenicPoints} / 良性 {result.benignPoints}</span>
             {result.notEvaluable.length > 0 && <span className="provisional">暫定</span>}
           </div>
+          {/* 採点に入ったコードを一覧で示し、長いカード列を読まなくても根拠が分かるようにする */}
+          <p className="code-chips">
+            {counted.length > 0
+              ? counted.map((x) => (
+                  <a key={x.id} className={`chip chip-${x.direction}`} href={`#code-${x.id}`}>
+                    {x.id}_{x.label} {x.points > 0 ? '+' : ''}{x.points}
+                  </a>
+                ))
+              : <span className="muted">採点に入った根拠はまだありません</span>}
+            {todo.length > 0 && <a className="chip chip-todo" href="#group-todo">要確認・入力 {todo.length} 件</a>}
+          </p>
 
           <ReportButtons build={buildReport} filename={`variant-report-${a.allele?.caid ?? 'small'}`} />
 
@@ -165,16 +237,42 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
             VCEP 仕様がある遺伝子は強度を上書きし、頻度閾値は自動では置換せず要確認として表示します。
             点数: Supporting {STRENGTH_POINTS.supporting} / Moderate {STRENGTH_POINTS.moderate} / Strong {STRENGTH_POINTS.strong} / Very Strong {STRENGTH_POINTS.very_strong}。
           </p>
-          <div className="cards">
-            {result.evaluations.map((ev) => {
-              const s = result.scored.find((x) => x.id === ev.id)!
-              return <CodeCard key={ev.id} ev={ev} points={s.points} counted={s.counted} manual={manual} onChange={setManual} links={sourceLinks(ev, a)} />
-            })}
-          </div>
+          {(['auto', 'todo', 'off'] as const).map((g) => {
+            const list = grouped[g]
+            if (list.length === 0) return null
+            const cards = (
+              <div className="cards">
+                {list.map(({ ev, scored }) => (
+                  <CodeCard key={ev.id} ev={ev} points={scored.points} counted={scored.counted} manual={manual} onChange={setManual} links={sourceLinks(ev, a)} />
+                ))}
+              </div>
+            )
+            // 該当しなかった項目は既定で畳む（レポートには常に全件載る）
+            if (g === 'off') {
+              return (
+                <details key={g} className="code-group" id={`group-${g}`}>
+                  <summary>{GROUP_TITLE[g]}（{list.length}）</summary>
+                  <p className="muted">{GROUP_NOTE[g]}</p>
+                  {cards}
+                </details>
+              )
+            }
+            return (
+              <section key={g} className="code-group" id={`group-${g}`}>
+                <h4>{GROUP_TITLE[g]}（{list.length}）</h4>
+                <p className="muted">{GROUP_NOTE[g]}</p>
+                {cards}
+              </section>
+            )
+          })}
         </>
       )}
 
-      <h3>データソースと取得時刻</h3>
+      <details className="source-block" open={failedSources > 0}>
+        <summary>
+          データソースと取得時刻（{a.sources.length} 件中 {a.sources.length - failedSources} 件取得成功
+          {failedSources > 0 ? `・${failedSources} 件失敗` : ''}）
+        </summary>
       <table className="sources">
         <thead>
           <tr><th>ソース</th><th>状態</th><th>取得時刻 (UTC)</th><th>版</th></tr>
@@ -190,6 +288,7 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
           ))}
         </tbody>
       </table>
+      </details>
     </section>
   )
 }

@@ -91,11 +91,24 @@ export interface CnvAnalysis {
   sources: SourceRecord[]
 }
 
-export async function analyzeCnv(region: CnvRegion, genome: Genome): Promise<CnvAnalysis> {
+/** 進捗の段階（画面表示用）。 */
+export const CNV_STAGES = [
+  '領域に重なる遺伝子と ClinGen Dosage を照会しています',
+  '部分重複するハプロ不全遺伝子の構造を照会しています',
+] as const
+
+export async function analyzeCnv(
+  region: CnvRegion,
+  genome: Genome,
+  onProgress?: (stage: string, index: number, total: number) => void,
+): Promise<CnvAnalysis> {
+  const step = (i: number) => onProgress?.(CNV_STAGES[i]!, i + 1, CNV_STAGES.length)
+  step(0)
   const [genes, dg, dr, val, rel, chromosome] = await Promise.all([
     fetchGenes(region, genome), loadDosageGenes(genome), loadDosageRegions(genome), loadValidity(), fetchEnsemblRelease(genome),
     fetchChromosome(region.chrom, genome),
   ])
+  step(1)
   // 部分重複する確立 HI 遺伝子（LOSS のみ）の構造を取得する
   const structures: CnvEvidence['structures'] = {}
   if (region.type === 'LOSS' && dg.status === 'ok') {

@@ -186,7 +186,25 @@ async function resolveAllele(p: ParsedInput, genome: Genome): Promise<AlleleReso
   return { allele: list[0], candidates: list.length, rec: rec(r, null), ...(notes ? { notes } : {}) }
 }
 
-export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: string, transcriptHint?: string): Promise<SmallAnalysis> {
+/** 進捗の段階。画面に「いま何をしているか」を出すために使う。 */
+export const SMALL_STAGES = [
+  'バリアントを同定しています（ClinGen Allele Registry）',
+  '各データソースを照会しています（VEP の in silico 予測は時間がかかります）',
+  '転写産物の構造と ClinVar の同一残基変異を照会しています',
+  'ACMG/AMP コードを判定しています',
+] as const
+
+export type ProgressFn = (stage: string, index: number, total: number) => void
+
+export async function analyzeSmall(
+  p: ParsedInput,
+  genome: Genome,
+  geneHint?: string,
+  transcriptHint?: string,
+  onProgress?: ProgressFn,
+): Promise<SmallAnalysis> {
+  const step = (i: number) => onProgress?.(SMALL_STAGES[i]!, i + 1, SMALL_STAGES.length)
+  step(0)
   const out: SmallAnalysis = { genome, allele: null, alleleCandidates: 0, vep: null, choice: null, evidence: null, sources: [] }
   const res = await resolveAllele(p, genome)
   // Allele Registry は版情報を提供しないため、その旨を版欄に明示する（版欄を空にしない）
@@ -216,6 +234,7 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
     (chrom && gc ? snvVariantId(chrom, gc.start + 1, gc.referenceAllele, gc.allele) : null)
 
   const hgvsC = p.kind === 'hgvs_c' ? p : undefined
+  step(1)
   const [vep, mv, mvVer, ensRel, dosageFile, cspecFile, erepo, gnomad] = await Promise.all([
     fetchVepByHgvs(g, effGenome),
     mvId ? fetchMyVariant(mvId, effGenome === 'GRCh38' ? 'hg38' : 'hg19') : Promise.resolve(null),
@@ -262,6 +281,7 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
   out.choice = choice
   const geneSym = choice?.tc.geneSymbol ?? gene
 
+  step(2)
   // 可視化用（失敗しても判定には影響しない）
   if (choice) {
     out.view = await fetchTranscriptView(choice.tc.transcriptId, effGenome)
@@ -304,6 +324,7 @@ export async function analyzeSmall(p: ParsedInput, genome: Genome, geneHint?: st
   out.sources.push(rec(dosageFile, dosageFile.status === 'ok' ? `Dosage ${dosageFile.data.meta.version ?? '版不明'}（取得 ${dosageFile.data.meta.fetchedAt.slice(0, 10)}）` : null))
   out.sources.push(rec(cspecFile, cspecFile.status === 'ok' ? `CSpec ${cspecFile.data.meta.version ?? '版不明'}（取得 ${cspecFile.data.meta.fetchedAt.slice(0, 10)}）` : null))
 
+  step(3)
   out.evidence = {
     gene: geneSym,
     transcript: choice?.tc ?? null,
