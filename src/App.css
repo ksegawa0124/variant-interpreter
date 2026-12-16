@@ -227,3 +227,43 @@ details.code-group > summary { font-size: 1rem; }
   .sources { font-size: 0.78rem; }
   .sources th, .sources td { padding: 4px; }
 }
+
+/* ---- ⓘ の補足（ホバー / フォーカスで表示） ---- */
+/* 吹き出しは見出しの左端を基準に出す（ⓘ の位置を基準にすると狭い画面で右へはみ出す） */
+.with-info { position: relative; }
+.info { display: inline-block; margin-left: 6px; }
+.info-mark {
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 400;
+  line-height: 1;
+  cursor: help;
+}
+.info-mark:hover, .info-mark:focus-visible { color: var(--text); }
+.info .tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 20;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 32px));
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: normal;
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.info:hover .tooltip, .info:focus-within .tooltip { visibility: visible; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .info .tooltip { transition: none; } }

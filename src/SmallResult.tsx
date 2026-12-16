@@ -231,12 +231,20 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
             <p key={w} className="warn">⚠ {w}</p>
           ))}
 
-          <h3>エビデンス</h3>
-          <p className="muted">
-            既定の閾値: BA1 ≥ {THRESHOLDS.ba1Af}、BS1 ≥ {THRESHOLDS.bs1Af}、PM2 ≤ {THRESHOLDS.pm2Af}（または不在）、BS2 ホモ接合 ≥ {THRESHOLDS.bs2Hom}。
-            VCEP 仕様がある遺伝子は強度を上書きし、頻度閾値は自動では置換せず要確認として表示します。
-            点数: Supporting {STRENGTH_POINTS.supporting} / Moderate {STRENGTH_POINTS.moderate} / Strong {STRENGTH_POINTS.strong} / Very Strong {STRENGTH_POINTS.very_strong}。
-          </p>
+          <h3 className="with-info">
+            エビデンス
+            {/* 既定値の説明は普段は畳み、ⓘ にカーソルを合わせた（または焦点を当てた）ときだけ出す */}
+            <span className="info">
+              <button type="button" className="info-mark" aria-label="判定に使う既定の閾値と点数" aria-describedby="evidence-defaults">
+                ⓘ
+              </button>
+              <span className="tooltip" role="tooltip" id="evidence-defaults">
+                既定の閾値: BA1 ≥ {THRESHOLDS.ba1Af}、BS1 ≥ {THRESHOLDS.bs1Af}、PM2 ≤ {THRESHOLDS.pm2Af}（または不在）、BS2 ホモ接合 ≥ {THRESHOLDS.bs2Hom}。
+                VCEP 仕様がある遺伝子は強度を上書きし、頻度閾値は自動では置換せず要確認として表示します。
+                点数: Supporting {STRENGTH_POINTS.supporting} / Moderate {STRENGTH_POINTS.moderate} / Strong {STRENGTH_POINTS.strong} / Very Strong {STRENGTH_POINTS.very_strong}。
+              </span>
+            </span>
+          </h3>
           {(['auto', 'todo', 'off'] as const).map((g) => {
             const list = grouped[g]
             if (list.length === 0) return null
