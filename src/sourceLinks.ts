@@ -21,7 +21,7 @@ export function sourceLinks(ev: CodeEvaluation, a: SmallAnalysis): SourceLink[] 
     else if (/^SpliceAI/.test(s)) add('SpliceAI lookup（Broad）', 'https://spliceailookup.broadinstitute.org/')
   }
   if ((ev.id === 'PS1' || ev.id === 'PM5') && a.evidence?.clinvarCodon.status === 'ok') {
-    // 根拠として引用した変異のみ: PS1 は同一置換、PM5 は別置換
+    // 根拠として引用したバリアントのみ: PS1 は同一置換、PM5 は別置換
     const alt = parseProteinChange(a.evidence.transcript?.hgvsp)?.alt
     const cited = a.evidence.clinvarCodon.data.filter((x) => x.plp && x.alt !== 'Ter' && x.id !== a.evidence?.selfId && x.clinvarId && (ev.id === 'PS1' ? x.alt === alt : x.alt !== alt))
     for (const v of cited.slice(0, 3)) add(`ClinVar VCV${v.clinvarId}`, `https://www.ncbi.nlm.nih.gov/clinvar/variation/${v.clinvarId}/`)

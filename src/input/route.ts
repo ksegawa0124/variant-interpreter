@@ -16,12 +16,12 @@ export function routeBySize(type: VariantType | 'DEL' | 'DUP', lengthBp: number 
   const t = type.toLowerCase()
   if (t === 'del' || t === 'dup') {
     if (lengthBp === null)
-      return { engine: 'small', reason: `${type} のサイズを確定できないため小変異エンジンで扱います`, warnings: ['サイズ未確定（イントロン側オフセット等）。ゲノム座標へ解決後に再判定が必要です'] }
+      return { engine: 'small', reason: `${type} のサイズを確定できないため SmallNV エンジンで扱います`, warnings: ['サイズ未確定（イントロン側オフセット等）。ゲノム座標へ解決後に再判定が必要です'] }
     if (lengthBp >= thresholdBp)
       return { engine: 'cnv', reason: `${lengthBp} bp の ${type}（閾値 ${thresholdBp} bp 以上）→ CNV エンジン`, warnings: [] }
-    return { engine: 'small', reason: `${lengthBp} bp の ${type}（閾値 ${thresholdBp} bp 未満）→ 小変異エンジン`, warnings: [] }
+    return { engine: 'small', reason: `${lengthBp} bp の ${type}（閾値 ${thresholdBp} bp 未満）→ SmallNV エンジン`, warnings: [] }
   }
-  return { engine: 'small', reason: `${type === 'other' ? '変異' : type} → 小変異エンジン`, warnings: [] }
+  return { engine: 'small', reason: `${type === 'other' ? 'バリアント' : type} → SmallNV エンジン`, warnings: [] }
 }
 
 export function routeInput(p: ParsedInput, selectedGenome: Genome, s: Settings): Route {
@@ -35,7 +35,7 @@ export function routeInput(p: ParsedInput, selectedGenome: Genome, s: Settings):
     case 'iscn': {
       const r = routeBySize(p.cnvType, p.lengthBp, s.cnvThresholdBp)
       if (r.engine === 'small')
-        r.warnings.push('座標入力のため、小変異エンジンで評価するには HGVS への変換が必要です')
+        r.warnings.push('座標入力のため、SmallNV エンジンで評価するには HGVS への変換が必要です')
       if (p.kind === 'iscn') {
         r.genome = p.genome
         if (p.genome !== selectedGenome) r.warnings.push(`ISCN は ${p.genome} 指定のため、選択中の ${selectedGenome} ではなく ${p.genome} を使用します`)

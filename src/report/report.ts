@@ -6,10 +6,11 @@ import { SMALL_CODES } from '../engine/rules.ts'
 import type { ManualMap, SmallResult } from '../engine/small.ts'
 import type { CnvAnalysis } from '../cnv/gather.ts'
 import { formatCnvPoints, type CnvManualMap, type CnvResult } from '../cnv/engine.ts'
+import { CITATION_NOTE, CLINGEN_RESOURCES, GUIDELINES, doiUrl, type Citation } from '../citations.ts'
 
 export const REPORT_SCHEMA = 'variant-interpreter-report/1'
 export const REPORT_DISCLAIMER = '本レポートは研究および解釈支援を目的とします。診断行為には用いず、最終判断は資格を持つ担当者が行ってください。'
-export const REPORT_PRIVACY = '患者個人情報は含まれていません（入力された変異/座標のみ）。'
+export const REPORT_PRIVACY = '患者個人情報は含まれていません（入力されたバリアント/座標のみ）。'
 
 export interface ReportSource {
   name: string
@@ -28,6 +29,8 @@ export interface ReportBase {
   privacy: string
   kind: 'small' | 'cnv'
   sources: ReportSource[]
+  /** 本アプリが依拠している ClinGen リソースと判定基準。解析ごとに変わらない恒久的な引用。 */
+  citations: { note: string; clingen: Citation[]; guidelines: Citation[] }
 }
 
 export interface SmallReport extends ReportBase {
@@ -66,8 +69,10 @@ export interface CnvReport extends ReportBase {
   genes: Array<{ symbol: string; start: number; end: number; hi: unknown; ts: unknown; gdv?: string; contained: boolean }>
 }
 
+export const REPORT_CITATIONS = { note: CITATION_NOTE, clingen: CLINGEN_RESOURCES, guidelines: GUIDELINES }
+
 const appInfo = () => ({
-  name: 'Variant Interpreter',
+  name: 'Variant Interpretation Supporter',
   version: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'unknown',
   commit: typeof __APP_COMMIT__ !== 'undefined' ? __APP_COMMIT__ : 'unknown',
 })
@@ -100,7 +105,7 @@ export function buildSmallReport(a: SmallAnalysis, result: SmallResult, manual: 
   if (missing.length) throw new ReportBlockedError(missing)
   const tc = a.evidence?.transcript
   return {
-    schema: REPORT_SCHEMA, generatedAt: now.toISOString(), app: appInfo(), disclaimer: REPORT_DISCLAIMER, privacy: REPORT_PRIVACY, kind: 'small', sources,
+    schema: REPORT_SCHEMA, generatedAt: now.toISOString(), app: appInfo(), disclaimer: REPORT_DISCLAIMER, privacy: REPORT_PRIVACY, kind: 'small', sources, citations: REPORT_CITATIONS,
     variant: {
       input, caid: a.allele?.caid, gene: a.evidence?.gene, transcript: tc?.transcriptId, hgvsc: tc?.hgvsc, hgvsp: tc?.hgvsp,
       genomicHgvs: a.genomicHgvs, genome: a.genome, consequence: tc?.consequenceTerms.join(', '),
@@ -130,7 +135,7 @@ export function buildCnvReport(a: CnvAnalysis, r: CnvResult, manual: CnvManualMa
   if (missing.length) throw new ReportBlockedError(missing)
   const { region } = a.evidence
   return {
-    schema: REPORT_SCHEMA, generatedAt: now.toISOString(), app: appInfo(), disclaimer: REPORT_DISCLAIMER, privacy: REPORT_PRIVACY, kind: 'cnv', sources,
+    schema: REPORT_SCHEMA, generatedAt: now.toISOString(), app: appInfo(), disclaimer: REPORT_DISCLAIMER, privacy: REPORT_PRIVACY, kind: 'cnv', sources, citations: REPORT_CITATIONS,
     region: { chrom: region.chrom, start: region.start, end: region.end, type: region.type, genome: a.genome },
     automatic: {
       classification: r.classification, total: r.total / 100, sectionPoints: Object.fromEntries(Object.entries(r.sectionPoints).map(([k, v]) => [`S${k}`, v / 100])),
@@ -151,6 +156,20 @@ export function buildCnvReport(a: CnvAnalysis, r: CnvResult, manual: CnvManualMa
 export const toJson = (r: ReportBase) => JSON.stringify(r, null, 2)
 
 const sgn = (n: number) => (n > 0 ? `+${n}` : String(n))
+
+const citationLine = (c: Citation) =>
+  `- ${c.name}: ${c.url}${c.reference ? `\n    ${c.reference}${c.doi ? ` ${doiUrl(c.doi)}` : ''}` : ''}`
+
+function citationLines(c: ReportBase['citations']): string[] {
+  return [
+    '■ 出典（Citation）',
+    '[ClinGen の公開リソース]',
+    ...c.clingen.map(citationLine),
+    '[判定基準]',
+    ...c.guidelines.map(citationLine),
+    `※ ${c.note}`,
+  ]
+}
 
 function sourceLines(sources: ReportSource[]): string[] {
   return [
@@ -189,7 +208,7 @@ export function toText(r: SmallReport | CnvReport): string {
       if (c.manualInput) out.push(`    手動入力: ${c.manualInput.met ? '採用' : '不採用'}${c.manualInput.strength ? `（${c.manualInput.strength}）` : ''}`)
       for (const n of c.notes) out.push(`    ${n}`)
     }
-    return [...out, '', ...sourceLines(r.sources), ''].join('\n')
+    return [...out, '', ...sourceLines(r.sources), '', ...citationLines(r.citations), ''].join('\n')
   }
   const g = r.region
   const out = [
@@ -209,5 +228,5 @@ export function toText(r: SmallReport | CnvReport): string {
   }
   out.push('', `■ 重複する遺伝子（${r.genes.length}）`)
   for (const x of r.genes.filter((y) => y.hi != null || y.ts != null || y.gdv)) out.push(`- ${x.symbol}: HI=${String(x.hi ?? '—')} TS=${String(x.ts ?? '—')} GDV=${x.gdv ?? '—'}`)
-  return [...out, '', ...sourceLines(r.sources), ''].join('\n')
+  return [...out, '', ...sourceLines(r.sources), '', ...citationLines(r.citations), ''].join('\n')
 }

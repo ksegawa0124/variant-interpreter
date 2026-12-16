@@ -164,7 +164,7 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
 
   return (
     <section className="result" aria-label="解析結果">
-      <h2>解析結果（小変異）</h2>
+      <h2>解析結果（SmallNV）</h2>
 
       <div className="variant-head">
         <dl>

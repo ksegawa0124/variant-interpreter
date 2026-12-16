@@ -134,7 +134,7 @@ export function classifyPartial(rel: 'left' | 'right', r: { start: number; end: 
   const hit = ordered.map((e, i) => (overlapBp(r.start, r.end, e.start, e.end) > 0 ? i : -1)).filter((i) => i >= 0)
   const last = ordered.length - 1
   if (!hit.length) return { ids: ['2D-1'], primary: '2D-1', detail: '3′ 端の部分重複で 3′UTR のみ' }
-  if (hit.every((i) => i === last)) return { ids: ['2D-3', '2D-2'], primary: '2D-3', detail: '最終エクソンのみを含む（同エクソンに既知の病的変異があれば 2D-2）' }
+  if (hit.every((i) => i === last)) return { ids: ['2D-3', '2D-2'], primary: '2D-3', detail: '最終エクソンのみを含む（同エクソンに既知の病的バリアントがあれば 2D-2）' }
   return { ids: ['2D-4'], primary: '2D-4', detail: `最終エクソン以外（エクソン ${hit.map((i) => i + 1).join(',')}/${ordered.length}）を含み NMD が予想される` }
 }
 
@@ -228,7 +228,7 @@ export function autoEvaluateCnv(ev: CnvEvidence): { items: CnvItemEval[]; genes:
         const primary = id === c.primary
         items.push(mk(type, id, {
           state: primary ? 'met' : 'not_met', basis: sym, reason: `${sym}: ${c.detail}`,
-          notes: [primary ? '座標からの自動判定。正規転写産物で判定しているため、他の転写産物・既知の病的変異の有無は要確認' : '代替の選択肢（該当する場合は手動で採用）'],
+          notes: [primary ? '座標からの自動判定。正規転写産物で判定しているため、他の転写産物・既知の病的バリアントの有無は要確認' : '代替の選択肢（該当する場合は手動で採用）'],
         }))
       }
     }

@@ -26,7 +26,7 @@ describe('版情報の検査', () => {
   })
 })
 
-describe('小変異レポート', () => {
+describe('SmallNV レポート', () => {
   const run = (a: SmallAnalysis) => {
     const result = scoreSmall(autoEvaluate(a.evidence!), {})
     return buildSmallReport(a, result, {}, 'NM_1:c.1A>G', NOW)
@@ -61,6 +61,17 @@ describe('小変異レポート', () => {
     expect(t).toContain('版 Ensembl release 115')
     expect(t).toContain('PS3:Met')
     expect(t).not.toContain('BA1:Not Met')
+  })
+  it('出典: ClinGen の公開リソースと判定基準を JSON とテキストの双方に載せる', () => {
+    const r = run(small(goodSources))
+    expect(r.app.name).toBe('Variant Interpretation Supporter')
+    expect(r.citations.clingen.map((c) => c.name)).toContain('ClinGen Allele Registry')
+    expect(r.citations.clingen.every((c) => c.url.length > 0)).toBe(true)
+    const t = toText(r)
+    expect(t).toContain('■ 出典（Citation）')
+    expect(t).toContain('https://reg.clinicalgenome.org/')
+    expect(t).toContain('https://doi.org/10.1016/j.ajhg.2022.10.013')
+    expect(t).toContain('ClinGen が作成・承認したものではありません')
   })
   it('ERepo 取得失敗は「該当なし」と区別する', () => {
     const a = small(goodSources)

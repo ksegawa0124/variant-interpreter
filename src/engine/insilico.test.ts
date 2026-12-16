@@ -100,7 +100,7 @@ describe('スプライス予測の線', () => {
   })
 })
 
-describe('変異型ごとの証拠線の組み立て', () => {
+describe('バリアント型ごとの証拠線の組み立て', () => {
   it('ミスセンスではミスセンス予測が主、スプライス予測は参考', () => {
     const lines = inSilicoLines(tc(['missense_variant'], { revel: 0.9, ...splice(0.0) }), { revel: 0.9, ...splice(0.0) })
     expect(lines.map((l) => [l.label, l.primary])).toEqual([['ミスセンス予測', true], ['スプライス予測', false]])

@@ -13,7 +13,7 @@ describe('SpliceAI', () => {
     expect(() => parseSpliceAi({ scores: [] })).toThrow(/スコア/)
     expect(() => parseSpliceAi({ scores: [{ DS_AG: 'x' }] })).toThrow()
   })
-  it('変異の組み立て: SNV のみ。染色体は呼び出し側から', () => {
+  it('バリアントの組み立て: SNV のみ。染色体は呼び出し側から', () => {
     expect(spliceAiVariant('17', 'NC_000017.11:g.7674221G>A')).toBe('chr17-7674221-G-A')
     expect(spliceAiVariant('X', 'NC_000023.11:g.100T>C')).toBe('chrX-100-T-C')
     expect(spliceAiVariant('1', 'NC_000001.11:g.100_101del')).toBeNull()

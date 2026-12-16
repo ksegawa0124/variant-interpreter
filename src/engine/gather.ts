@@ -1,4 +1,4 @@
-// 入力バリアント → 各 API の呼び出し → SmallEvidence への組み立て（小変異）。
+// 入力バリアント → 各 API の呼び出し → SmallEvidence への組み立て（SmallNV）。
 // 各ソースの失敗はそのソースだけに閉じ込め、依存するコードを「評価不可」にする。
 import { fetchAlleleByCaid, fetchAlleleByHgvs, fetchAllelesByRsId, genomicHgvs, type RegistryAllele } from '../api/alleleRegistry.ts'
 import { fetchClinvarCodon } from '../api/clinvarCodon.ts'
@@ -170,7 +170,7 @@ async function resolveAllele(p: ParsedInput, genome: Genome): Promise<AlleleReso
       break
     case 'caid': r = await fetchAlleleByCaid(p.caid); break
     case 'rsid': r = await fetchAllelesByRsId(p.rsId); break
-    default: return { allele: null, candidates: 0, fatal: 'この入力は小変異エンジンの対象ではありません' }
+    default: return { allele: null, candidates: 0, fatal: 'この入力は SmallNV エンジンの対象ではありません' }
   }
   if (r.status === 'failed') {
     // 1 ソースの失敗で解析全体を止めず、VEP 経由での回復を試みる
@@ -190,7 +190,7 @@ async function resolveAllele(p: ParsedInput, genome: Genome): Promise<AlleleReso
 export const SMALL_STAGES = [
   'バリアントを同定しています（ClinGen Allele Registry）',
   '各データソースを照会しています（VEP の in silico 予測は時間がかかります）',
-  '転写産物の構造と ClinVar の同一残基変異を照会しています',
+  '転写産物の構造と ClinVar の同一残基バリアントを照会しています',
   'ACMG/AMP コードを判定しています',
 ] as const
 
@@ -294,12 +294,12 @@ export async function analyzeSmall(
   // SpliceAI は Ensembl VEP のプラグインから取得する（1 回のリクエストで済み、
   // 転写産物に付かない場合も他の転写産物の値を流用できる）。
   // Broad の lookup API は、VEP に事前計算値が無く、かつスプライスが論点になる
-  // 変異型のときだけ補完として呼ぶ（公開 API の利用上限に配慮する）。
+  // バリアント型のときだけ補完として呼ぶ（公開 API の利用上限に配慮する）。
   const vepSplice = choice?.tc.inSilico.spliceAi ?? spliceAiOf(vep.data)
   if (choice && vepSplice && !choice.tc.inSilico.spliceAi) choice.tc.inSilico.spliceAi = vepSplice
   let splice: SourceResult<{ maxDelta: number }> = {
     status: 'failed', source: 'SpliceAI lookup (Broad)', url: '', fetchedAt: new Date().toISOString(),
-    error: vepSplice ? 'Ensembl VEP のプラグインから取得済みのため照会していません' : 'この変異型ではスプライス予測を取得していません',
+    error: vepSplice ? 'Ensembl VEP のプラグインから取得済みのため照会していません' : 'このバリアント型ではスプライス予測を取得していません',
   }
   if (!vepSplice && choice?.tc.consequenceTerms.some((t) => SPLICE_LOOKUP_CONSEQUENCES.includes(t))) {
     const sv = chrom ? spliceAiVariant(chrom, g) : null

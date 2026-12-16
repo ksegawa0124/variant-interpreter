@@ -1,4 +1,4 @@
-// 小変異（ACMG/AMP + ClinGen SVI ポイント方式）の判定ルール定義。
+// SmallNV（ACMG/AMP + ClinGen SVI ポイント方式）の判定ルール定義。
 // 閾値・点数・分類境界・コード定義はすべてこのファイルに集約する（評価関数に直書きしない）。
 
 export type Strength = 'standalone' | 'very_strong' | 'strong' | 'moderate' | 'supporting'
@@ -60,8 +60,8 @@ export interface CodeDef {
 
 export const SMALL_CODES: readonly CodeDef[] = [
   { id: 'PVS1', direction: 'pathogenic', defaultStrength: 'very_strong', mode: 'semi', title: '機能喪失型バリアント', criterion: 'LoF（ナンセンス/フレームシフト/スプライス部位/開始コドン消失）。LoF が疾患機序の遺伝子で、NMD・最終エクソン等を確認して採用' },
-  { id: 'PS1', direction: 'pathogenic', defaultStrength: 'strong', mode: 'auto', title: '同一アミノ酸変化が既知の病的変異', criterion: 'ClinVar で同じアミノ酸置換を生じる別の塩基変化が P/LP（審査基準あり）' },
-  { id: 'PM5', direction: 'pathogenic', defaultStrength: 'moderate', mode: 'auto', title: '同一残基の別置換が既知の病的変異', criterion: 'ClinVar で同じ残基の別のミスセンスが P/LP（審査基準あり）。PS1 が成立する場合は適用しない' },
+  { id: 'PS1', direction: 'pathogenic', defaultStrength: 'strong', mode: 'auto', title: '同一アミノ酸変化が既知の病的バリアント', criterion: 'ClinVar で同じアミノ酸置換を生じる別の塩基変化が P/LP（審査基準あり）' },
+  { id: 'PM5', direction: 'pathogenic', defaultStrength: 'moderate', mode: 'auto', title: '同一残基の別置換が既知の病的バリアント', criterion: 'ClinVar で同じ残基の別のミスセンスが P/LP（審査基準あり）。PS1 が成立する場合は適用しない' },
   { id: 'PM1', direction: 'pathogenic', defaultStrength: 'supporting', mode: 'auto', title: '機能ドメイン内のミスセンス', criterion: 'VEP が注釈する機能ドメイン内のミスセンス。ホットスポット/VCEP 仕様は未検証のため Supporting' },
   { id: 'PM2', direction: 'pathogenic', defaultStrength: 'supporting', mode: 'auto', title: '集団頻度が極めて低い/不在', criterion: 'gnomAD で不在、または頻度が閾値以下（SVI 推奨に従い Supporting）' },
   { id: 'PM4', direction: 'pathogenic', defaultStrength: 'moderate', mode: 'auto', title: '非反復領域のインフレーム長変化 / 終止コドン消失', criterion: 'in-frame insertion/deletion または stop_lost（反復領域の判定は未実施のため要確認）' },
@@ -76,8 +76,8 @@ export const SMALL_CODES: readonly CodeDef[] = [
   { id: 'PS3', direction: 'pathogenic', defaultStrength: 'strong', mode: 'manual', title: '機能解析で有害', criterion: '十分に確立された機能解析で有害な影響' },
   { id: 'BS3', direction: 'benign', defaultStrength: 'strong', mode: 'manual', title: '機能解析で影響なし', criterion: '十分に確立された機能解析で影響なし' },
   { id: 'PP1', direction: 'pathogenic', defaultStrength: 'supporting', mode: 'manual', title: '家系内で疾患と共分離', criterion: '複数の発端者で共分離（共分離の程度で強度を調整）' },
-  { id: 'BS4', direction: 'benign', defaultStrength: 'strong', mode: 'manual', title: '家系内で非共分離', criterion: '罹患者に変異がない/非罹患者にある（浸透率を考慮）' },
-  { id: 'PM3', direction: 'pathogenic', defaultStrength: 'moderate', mode: 'manual', title: 'trans に病的変異（劣性）', criterion: '劣性疾患で既知の病的変異と trans（フェーズ確認済み）' },
+  { id: 'BS4', direction: 'benign', defaultStrength: 'strong', mode: 'manual', title: '家系内で非共分離', criterion: '罹患者にバリアントがない/非罹患者にある（浸透率を考慮）' },
+  { id: 'PM3', direction: 'pathogenic', defaultStrength: 'moderate', mode: 'manual', title: 'trans に病的バリアント（劣性）', criterion: '劣性疾患で既知の病的バリアントと trans（フェーズ確認済み）' },
   { id: 'PP4', direction: 'pathogenic', defaultStrength: 'supporting', mode: 'manual', title: '表現型が遺伝子に高度に特異的', criterion: '患者の表現型・家族歴が当該遺伝子に特異的' },
   { id: 'PS4', direction: 'pathogenic', defaultStrength: 'strong', mode: 'manual', title: '患者群で有意に多い', criterion: '症例対照/複数の無関係な発端者での観察' },
 ]

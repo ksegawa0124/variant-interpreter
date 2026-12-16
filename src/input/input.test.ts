@@ -59,11 +59,11 @@ describe('parseDescription', () => {
 })
 
 describe('routeInput: 振り分けと閾値', () => {
-  it('SNV・indel は小変異', () => {
+  it('SNV・indel は SmallNV', () => {
     expect(route('NM_000546.6:c.743G>A').engine).toBe('small')
     expect(route('NC_000017.11:g.100_101insACG').engine).toBe('small')
   })
-  it('50bp の境界: 49 は小変異、50 は CNV', () => {
+  it('50bp の境界: 49 は SmallNV、50 は CNV', () => {
     expect(route('NC_000017.11:g.100_148dup').engine).toBe('small')
     expect(route('NC_000017.11:g.100_149dup').engine).toBe('cnv')
     expect(route('NC_000017.11:g.100_149del').engine).toBe('cnv')
@@ -86,7 +86,7 @@ describe('routeInput: 振り分けと閾値', () => {
     expect(r.warnings.join()).toContain('tandem dup')
     expect(route('NM_000546.6:c.100_107dup').warnings.join()).not.toContain('tandem dup')
   })
-  it('c. の長さ不明な del は警告つきで小変異', () => {
+  it('c. の長さ不明な del は警告つきで SmallNV', () => {
     const r = route('NM_000546.6:c.100+1_100+60del')
     expect(r.engine).toBe('small')
     expect(r.warnings.length).toBeGreaterThan(0)

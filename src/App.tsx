@@ -6,6 +6,7 @@ import { SmallResultView } from './SmallResult.tsx'
 import { CnvResultView } from './CnvResult.tsx'
 import { analyzeCnv, toCnvRegion, type CnvAnalysis } from './cnv/gather.ts'
 import { loadSettings, saveSettings, sanitizeSettings, type Settings } from './settings.ts'
+import { CITATION_NOTE, CLINGEN_RESOURCES, GUIDELINES, doiUrl, type Citation } from './citations.ts'
 import './App.css'
 
 export const DISCLAIMER =
@@ -15,7 +16,7 @@ export const PRIVACY_NOTICE =
   '外部 API をブラウザから直接呼び出します。患者個人情報は一切入力しないでください。'
 
 const ENGINE_LABEL: Record<Engine, string> = {
-  small: '小変異エンジン（ACMG/AMP）',
+  small: 'SmallNV エンジン（ACMG/AMP）',
   cnv: 'CNV エンジン（ClinGen 2019 技術標準）',
   deferred: '解決後に判定',
   invalid: '判別不能',
@@ -30,6 +31,31 @@ const KIND_LABEL = {
   iscn: 'ISCN',
   unknown: '不明',
 } as const
+
+// 出典 1 件。リソース名はリンクにし、原著がある場合は DOI も併記する。
+function CitationItem({ c }: { c: Citation }) {
+  return (
+    <li>
+      <a href={c.url} target="_blank" rel="noreferrer noopener">
+        {c.name}
+      </a>
+      <span className="muted">　{c.use}</span>
+      {c.reference && (
+        <div className="reference">
+          {c.reference}
+          {c.doi && (
+            <>
+              {' '}
+              <a href={doiUrl(c.doi)} target="_blank" rel="noreferrer noopener">
+                doi:{c.doi}
+              </a>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  )
+}
 
 function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings)
@@ -74,7 +100,7 @@ function App() {
       </header>
       <main>
         <div className="title-row">
-          <h1>Variant Interpreter</h1>
+          <h1>Variant Interpretation Supporter</h1>
           <button type="button" onClick={() => setShowSettings(true)}>
             設定
           </button>
@@ -199,6 +225,15 @@ function App() {
         {submitted && !busy && route.engine !== 'small' && route.engine !== 'cnv' && route.engine !== 'invalid' && (
           <p className="muted">「{submitted}」は {ENGINE_LABEL[route.engine]} の対象です。このエンジンは後続フェーズで接続します。</p>
         )}
+
+        <footer className="citations">
+          <h2>出典（Citation）</h2>
+          <h3>ClinGen の公開リソース</h3>
+          <ul>{CLINGEN_RESOURCES.map((c) => <CitationItem key={c.name} c={c} />)}</ul>
+          <h3>判定基準</h3>
+          <ul>{GUIDELINES.map((c) => <CitationItem key={c.name} c={c} />)}</ul>
+          <p className="muted">{CITATION_NOTE}</p>
+        </footer>
       </main>
 
       {showSettings && (

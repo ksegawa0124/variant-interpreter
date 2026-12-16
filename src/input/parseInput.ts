@@ -207,7 +207,7 @@ function parseNormalized(raw: string): ParsedInput {
     const start = Number(m[4].replace(/,/g, ''))
     const end = Number(m[5].replace(/,/g, ''))
     const cn = Number(m[6])
-    if (cn === 2) return { kind: 'unknown', raw, reason: 'コピー数 x2 は正常（変異なし）です' }
+    if (cn === 2) return { kind: 'unknown', raw, reason: 'コピー数 x2 は正常（バリアントなし）です' }
     if (end < start) return { kind: 'unknown', raw, reason: '終了座標が開始座標より小さい' }
     return {
       kind: 'iscn',

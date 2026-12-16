@@ -1,4 +1,4 @@
-// 小変異エンジン：エビデンス入力 → コードごとの判定 → 点数 → 分類。
+// SmallNV エンジン：エビデンス入力 → コードごとの判定 → 点数 → 分類。
 // 閾値・点数・分類境界は rules.ts の宣言を参照する。ネットワークには依存しない純粋関数。
 import type { SourceResult } from '../api/http.ts'
 import type { VepTranscriptConsequence } from '../api/vep.ts'
@@ -66,7 +66,7 @@ export interface SmallEvidence {
 export type EvalState =
   | 'met' // 該当
   | 'not_met' // 評価した上で非該当
-  | 'not_applicable' // この変異型には適用しない
+  | 'not_applicable' // このバリアント型には適用しない
   | 'no_evidence' // 取得できたがエビデンスが無い
   | 'not_evaluable' // 取得失敗等で評価できない
   | 'candidate' // 候補（人が確認して採用）
@@ -246,7 +246,7 @@ function evalInSilico(id: 'PP3' | 'BP4', ev: SmallEvidence, pp3Met: boolean): Co
   const e = base(id)
   const lines = inSilicoLines(ev.transcript, mergeInSilico(ev), fetchFailures(ev))
   if (lines.length === 0)
-    return { ...e, state: 'not_applicable', reason: has(ev.transcript, LOF_CONSEQUENCES) ? 'タンパク切断型のため in silico 予測は根拠にしない（PVS1 で評価する）' : 'in silico 予測の対象となる変異型ではない' }
+    return { ...e, state: 'not_applicable', reason: has(ev.transcript, LOF_CONSEQUENCES) ? 'タンパク切断型のため in silico 予測は根拠にしない（PVS1 で評価する）' : 'in silico 予測の対象となるバリアント型ではない' }
 
   e.sources = [...new Set(lines.flatMap((l) => l.sources))]
   e.notes = [...new Set(lines.flatMap((l) => l.notes))]

@@ -267,3 +267,21 @@ details.code-group > summary { font-size: 1rem; }
 }
 .info:hover .tooltip, .info:focus-within .tooltip { visibility: visible; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .info .tooltip { transition: none; } }
+
+/* ---- 出典（Citation） ---- */
+.citations {
+  margin-top: 40px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  font-size: 0.85rem;
+}
+.citations h2 { margin: 0 0 4px; font-size: 1rem; }
+.citations h3 { margin: 14px 0 6px; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+.citations ul { margin: 0; padding-left: 1.2em; }
+.citations li { margin-bottom: 8px; }
+.citations .reference {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
