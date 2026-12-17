@@ -58,6 +58,8 @@ export interface SmallReport extends ReportBase {
   codes: Array<{
     id: string; direction: 'pathogenic' | 'benign'; state: string; strength: string; counted: boolean; points: number
     reason: string; notes: string[]; vcepOverride?: string; manualInput?: { met: boolean; strength?: string }
+    /** 自動判定では成立しなかった（または VCEP で適用不可の）コードを人が採用した */
+    manualOverride?: true
   }>
 }
 
@@ -124,6 +126,7 @@ export function buildSmallReport(a: SmallAnalysis, result: SmallResult, manual: 
         strength: s?.strength ?? ev.strength, counted: s?.counted ?? false, points: s?.points ?? 0, reason: ev.reason, notes: ev.notes,
         ...(ev.override ? { vcepOverride: ev.override.message } : {}),
         ...(m ? { manualInput: { met: m.met, strength: m.strength } } : {}),
+        ...(result.overrides.auto.includes(ev.id) || result.overrides.vcep.includes(ev.id) ? { manualOverride: true as const } : {}),
       }
     }),
   }
@@ -205,7 +208,7 @@ export function toText(r: SmallReport | CnvReport): string {
     for (const c of r.codes) {
       out.push(`- ${c.id}（${c.direction === 'pathogenic' ? '病的' : '良性'}）: ${c.state}${c.counted ? ` / ${c.strength} / ${sgn(c.points)} 点` : ''} — ${c.reason}`)
       if (c.vcepOverride) out.push(`    VCEP: ${c.vcepOverride}`)
-      if (c.manualInput) out.push(`    手動入力: ${c.manualInput.met ? '採用' : '不採用'}${c.manualInput.strength ? `（${c.manualInput.strength}）` : ''}`)
+      if (c.manualInput) out.push(`    手動入力: ${c.manualInput.met ? '採用' : '不採用'}${c.manualInput.strength ? `（${c.manualInput.strength}）` : ''}${c.manualOverride ? '　※ 自動判定を手動で上書き' : ''}`)
       for (const n of c.notes) out.push(`    ${n}`)
     }
     return [...out, '', ...sourceLines(r.sources), '', ...citationLines(r.citations), ''].join('\n')

@@ -62,6 +62,16 @@ describe('SmallNV レポート', () => {
     expect(t).toContain('PS3:Met')
     expect(t).not.toContain('BA1:Not Met')
   })
+  it('自動判定を手動で上書きして採用したコードは、そうと分かる形で残す', () => {
+    const a = small(goodSources)
+    const evals = autoEvaluate(a.evidence!)
+    const id = evals.find((e) => !e.vcepNotApplicable && ['not_met', 'no_evidence', 'not_applicable'].includes(e.state))!.id
+    const manual = { [id]: { met: true } }
+    const r = buildSmallReport(a, scoreSmall(evals, manual), manual, 'NM_1:c.1A>G', NOW)
+    expect(r.codes.find((c) => c.id === id)).toMatchObject({ counted: true, manualInput: { met: true }, manualOverride: true })
+    expect(r.automatic.warnings.join()).toContain(`自動判定で成立しなかったコード（${id}）`)
+    expect(toText(r)).toContain('※ 自動判定を手動で上書き')
+  })
   it('出典: ClinGen の公開リソースと判定基準を JSON とテキストの双方に載せる', () => {
     const r = run(small(goodSources))
     expect(r.app.name).toBe('Variant Interpretation Supporter')

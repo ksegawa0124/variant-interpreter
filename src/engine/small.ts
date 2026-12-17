@@ -121,6 +121,11 @@ export interface SmallResult {
   warnings: string[]
   /** 評価不可のコード（暫定分類の注意喚起に使う） */
   notEvaluable: string[]
+  /**
+   * 自動判定では成立しなかった（または VCEP で適用不可の）コードを人が採用したもの。
+   * 対応する警告文は warnings にも入る（レポート用）。画面ではカード側に出す。
+   */
+  overrides: { auto: string[]; vcep: string[]; warnings: string[] }
 }
 
 // ---------- ヘルパ ----------
@@ -450,16 +455,26 @@ export function autoEvaluate(ev: SmallEvidence): CodeEvaluation[] {
 }
 
 /** 自動判定 + 手動入力 → 点数と分類。手動入力が変わるたびにこれだけを再計算する。 */
+/**
+ * 人が採否を入力できるか。自動で成立したもの以外はすべて手動で採用できる
+ * （非該当・適用外・エビデンスなし・評価不可・VCEP で適用不可を含む）。
+ * 自動判定はあくまで参考であり、最終判断は担当者が行うため。
+ */
+export const acceptsManual = (e: CodeEvaluation) => e.vcepNotApplicable || e.state !== 'met'
+
+/** 自動判定では成立しなかった状態。手動で採用したら「上書き」として警告に残す。 */
+const AUTO_NEGATIVE: EvalState[] = ['not_met', 'not_applicable', 'no_evidence', 'not_evaluable']
+
 export function scoreSmall(evaluations: CodeEvaluation[], manual: ManualMap = {}): SmallResult {
   const scored: ScoredCode[] = evaluations.map((e) => {
     const def = SMALL_CODES.find((c) => c.id === e.id)!
     const m = manual[e.id]
     let counted = false
     let strength = e.strength
-    if (!e.vcepNotApplicable) {
-      if (e.state === 'met') counted = true
-      else if (e.state === 'candidate' || e.state === 'manual') counted = !!m?.met
-      if (m?.strength && (e.state === 'candidate' || e.state === 'manual')) strength = m.strength
+    if (!acceptsManual(e)) counted = true
+    else {
+      counted = !!m?.met
+      if (m?.strength) strength = m.strength
     }
     const sign = def.direction === 'pathogenic' ? 1 : -1
     return { id: e.id, counted, strength, points: counted ? sign * STRENGTH_POINTS[strength] : 0 }
@@ -473,10 +488,19 @@ export function scoreSmall(evaluations: CodeEvaluation[], manual: ManualMap = {}
   if (standaloneApplied && pathogenicPoints > 0) warnings.push('BA1（Stand-alone）が成立していますが病的エビデンスもあります。頻度データまたは病的コードの適用を再確認してください')
   const notEvaluable = evaluations.filter((e) => e.state === 'not_evaluable' && !e.vcepNotApplicable).map((e) => e.id)
   if (notEvaluable.length) warnings.push(`評価不可のコード（${notEvaluable.join(', ')}）があるため、この分類は暫定です`)
+  const adopted = (e: CodeEvaluation) => acceptsManual(e) && !!manual[e.id]?.met
+  const overrides: SmallResult['overrides'] = {
+    auto: evaluations.filter((e) => adopted(e) && !e.vcepNotApplicable && AUTO_NEGATIVE.includes(e.state)).map((e) => e.id),
+    vcep: evaluations.filter((e) => adopted(e) && e.vcepNotApplicable).map((e) => e.id),
+    warnings: [],
+  }
+  if (overrides.auto.length) overrides.warnings.push(`自動判定で成立しなかったコード（${overrides.auto.join(', ')}）を手動で採用しています。採用の根拠を記録してください`)
+  if (overrides.vcep.length) overrides.warnings.push(`VCEP 仕様で適用不可とされているコード（${overrides.vcep.join(', ')}）を手動で採用しています。VCEP 仕様との整合を確認してください`)
+  warnings.push(...overrides.warnings)
   return {
     evaluations, scored, pathogenicPoints, benignPoints, total,
     classification: standaloneApplied ? 'Benign' : classifyPoints(total),
-    standaloneApplied, warnings, notEvaluable,
+    standaloneApplied, warnings, notEvaluable, overrides,
   }
 }
 

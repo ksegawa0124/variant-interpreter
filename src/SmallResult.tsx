@@ -6,7 +6,7 @@ import { PM1_DOMAIN_DBS, SMALL_CODES, STRENGTH_LABEL, STRENGTH_POINTS, THRESHOLD
 import { ErepoPanel } from './ErepoPanel.tsx'
 import { TranscriptViz } from './viz/TranscriptViz.tsx'
 import type { SmallAnalysis } from './engine/gather.ts'
-import { autoEvaluate, scoreSmall, type CodeEvaluation, type EvalState, type ManualMap, type ScoredCode } from './engine/small.ts'
+import { acceptsManual, autoEvaluate, scoreSmall, type CodeEvaluation, type EvalState, type ManualMap, type ScoredCode } from './engine/small.ts'
 
 const STATE_LABEL: Record<EvalState, string> = {
   met: '該当',
@@ -52,7 +52,15 @@ const GROUP_TITLE: Record<Group, string> = {
 const GROUP_NOTE: Record<Group, string> = {
   auto: '公開データから自動で成立した項目です。',
   todo: '自動では判定できない項目です。資料を確認して採否と強度を入力してください（評価不可はデータを取得できなかったものです）。採用したものは上の合計点に反映されます。',
-  off: '自動判定で成立しなかった、または適用対象外の項目です。',
+  off: '自動判定で成立しなかった、または適用対象外の項目です。資料で根拠を確認できた場合は手動で採用できます（合計点に反映され、警告とレポートに記録されます）。',
+}
+
+/** チェックボックスの文言。自動判定を覆す場合はそれと分かる言い方にする。 */
+function adoptLabel(ev: CodeEvaluation): string {
+  if (ev.vcepNotApplicable) return 'VCEP 仕様に反して手動で採用する'
+  if (ev.state === 'candidate') return '採用する'
+  if (ev.state === 'manual') return '該当する'
+  return '手動で採用する'
 }
 
 function ManualControl({ ev, manual, onChange }: { ev: CodeEvaluation; manual: ManualMap; onChange: (m: ManualMap) => void }) {
@@ -67,7 +75,7 @@ function ManualControl({ ev, manual, onChange }: { ev: CodeEvaluation; manual: M
           checked={!!m?.met}
           onChange={(e) => onChange({ ...manual, [ev.id]: { ...m, met: e.target.checked } })}
         />
-        {ev.state === 'candidate' ? '採用する' : '該当する'}
+        {adoptLabel(ev)}
       </label>
       <select
         aria-label={`${ev.id} の強度`}
@@ -82,22 +90,26 @@ function ManualControl({ ev, manual, onChange }: { ev: CodeEvaluation; manual: M
   )
 }
 
-function CodeCard({ ev, points, counted, manual, onChange, links }: { ev: CodeEvaluation; points: number; counted: boolean; manual: ManualMap; onChange: (m: ManualMap) => void; links: SourceLink[] }) {
+function CodeCard({ ev, scored, manual, onChange, links }: { ev: CodeEvaluation; scored: ScoredCode; manual: ManualMap; onChange: (m: ManualMap) => void; links: SourceLink[] }) {
   const def = SMALL_CODES.find((c) => c.id === ev.id)!
-  const interactive = !ev.vcepNotApplicable && (ev.state === 'candidate' || ev.state === 'manual')
+  const interactive = acceptsManual(ev)
+  // 自動では成立しなかったもの（または VCEP で適用不可のもの）を人が採用した状態
+  const overridden = interactive && scored.counted && (ev.vcepNotApplicable || (ev.state !== 'candidate' && ev.state !== 'manual'))
+  const stateLabel = ev.vcepNotApplicable ? 'VCEP で適用不可' : STATE_LABEL[ev.state]
   return (
-    <article id={`code-${ev.id}`} className={`code-card state-${ev.state}${counted ? ' counted' : ''}${ev.vcepNotApplicable ? ' vcep-na' : ''}`}>
+    <article id={`code-${ev.id}`} className={`code-card state-${ev.state}${scored.counted ? ' counted' : ''}${ev.vcepNotApplicable ? ' vcep-na' : ''}${overridden ? ' overridden' : ''}`}>
       <header>
         <strong>{ev.id}</strong>
         <span className={`dir ${def.direction}`}>{def.direction === 'pathogenic' ? '病的' : '良性'}</span>
-        <span className="state">{ev.vcepNotApplicable ? 'VCEP で適用不可' : STATE_LABEL[ev.state]}</span>
+        <span className="state">{overridden ? `${stateLabel} → 手動で採用` : stateLabel}</span>
         <span className="pts">
-          {counted ? `${STRENGTH_LABEL[ev.state === 'met' ? ev.strength : (manual[ev.id]?.strength ?? ev.strength)]} / ${points > 0 ? '+' : ''}${points} 点` : ''}
+          {scored.counted ? `${STRENGTH_LABEL[scored.strength]} / ${scored.points > 0 ? '+' : ''}${scored.points} 点` : ''}
         </span>
       </header>
       <p className="title">{def.title}</p>
       {ev.reason && <p className="reason">{ev.reason}</p>}
-      {ev.state === 'manual' && <p className="muted">{def.criterion}</p>}
+      {/* 人が判断する項目には、採用の条件そのものを併記する */}
+      {interactive && ev.state !== 'candidate' && <p className="muted">基準: {def.criterion}</p>}
       {ev.override && (
         <p className="override" role="note">
           ⚙ {ev.override.message}
@@ -118,12 +130,19 @@ function CodeCard({ ev, points, counted, manual, onChange, links }: { ev: CodeEv
         <p className="source-links">出典: {links.map((l, i) => <span key={l.href}>{i > 0 && ' / '}<a href={l.href} target="_blank" rel="noreferrer">{l.label}</a></span>)}</p>
       )}
       {interactive && <ManualControl ev={ev} manual={manual} onChange={onChange} />}
+      {/* 警告は操作した欄の下に出す（上に出すとチェックした直後にカードがずれる） */}
+      {overridden && (
+        <p className="warn" role="note">
+          ⚠ {ev.vcepNotApplicable ? 'VCEP 仕様で適用不可とされているコードを採用しています。VCEP 仕様との整合を確認してください' : '自動判定を上書きして採用しています。採用の根拠を記録してください'}
+        </p>
+      )}
     </article>
   )
 }
 
 export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string }) {
   const [manual, setManual] = useState<ManualMap>({})
+  const [offOpen, setOffOpen] = useState(false)
   const evals = useMemo(() => (a.evidence ? autoEvaluate(a.evidence) : []), [a.evidence])
   const result = useMemo(() => scoreSmall(evals, manual), [evals, manual])
   const buildReport = useCallback(() => buildSmallReport(a, result, manual, input), [a, result, manual, input])
@@ -147,6 +166,12 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
     })),
     [result.scored],
   )
+  // チップから畳まれた節の中のカードへ飛ぶときは、先に節を開いておく（閉じた <details> の中へはスクロールできない）
+  const openGroupOf = (id: string) => {
+    const el = document.getElementById(`code-${id}`)?.closest('details')
+    if (el) el.open = true
+  }
+  const overrideCount = result.overrides.auto.length + result.overrides.vcep.length
   const tc = a.evidence?.transcript
   const pop = a.evidence?.population
   const failedSources = a.sources.filter((x) => x.status === 'failed').length
@@ -195,12 +220,13 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
             <span className="total">合計 {result.total > 0 ? '+' : ''}{result.total} 点</span>
             <span className="muted">病的 +{result.pathogenicPoints} / 良性 {result.benignPoints}</span>
             {result.notEvaluable.length > 0 && <span className="provisional">暫定</span>}
+            {overrideCount > 0 && <span className="provisional" title={[...result.overrides.auto, ...result.overrides.vcep].join(', ')}>手動で上書き {overrideCount} 件</span>}
           </div>
           {/* 採点に入ったコードを一覧で示し、長いカード列を読まなくても根拠が分かるようにする */}
           <p className="code-chips">
             {counted.length > 0
               ? counted.map((x) => (
-                  <a key={x.id} className={`chip chip-${x.direction}`} href={`#code-${x.id}`}>
+                  <a key={x.id} className={`chip chip-${x.direction}`} href={`#code-${x.id}`} onClick={() => openGroupOf(x.id)}>
                     {x.id}_{x.label} {x.points > 0 ? '+' : ''}{x.points}
                   </a>
                 ))
@@ -227,7 +253,7 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
           )}
           {a.view?.status === 'failed' && <p className="warn">⚠ エクソン構造の取得に失敗したため図を表示できません（{a.view.error}）。</p>}
 
-          {result.warnings.map((w) => (
+          {result.warnings.filter((w) => !result.overrides.warnings.includes(w)).map((w) => (
             <p key={w} className="warn">⚠ {w}</p>
           ))}
 
@@ -251,15 +277,17 @@ export function SmallResultView({ a, input }: { a: SmallAnalysis; input: string 
             const cards = (
               <div className="cards">
                 {list.map(({ ev, scored }) => (
-                  <CodeCard key={ev.id} ev={ev} points={scored.points} counted={scored.counted} manual={manual} onChange={setManual} links={sourceLinks(ev, a)} />
+                  <CodeCard key={ev.id} ev={ev} scored={scored} manual={manual} onChange={setManual} links={sourceLinks(ev, a)} />
                 ))}
               </div>
             )
-            // 該当しなかった項目は既定で畳む（レポートには常に全件載る）
+            // 該当しなかった項目は既定で畳む（レポートには常に全件載る）。
+            // 手動で採用したものがあれば件数を見出しに出し、畳んでいても気づけるようにする。
             if (g === 'off') {
+              const adopted = list.filter(({ scored }) => scored.counted).length
               return (
-                <details key={g} className="code-group" id={`group-${g}`}>
-                  <summary>{GROUP_TITLE[g]}（{list.length}）</summary>
+                <details key={g} className="code-group" id={`group-${g}`} open={offOpen} onToggle={(e) => setOffOpen((e.currentTarget as HTMLDetailsElement).open)}>
+                  <summary>{GROUP_TITLE[g]}（{list.length}）{adopted > 0 && <span className="adopted">　うち手動で採用 {adopted}</span>}</summary>
                   <p className="muted">{GROUP_NOTE[g]}</p>
                   {cards}
                 </details>

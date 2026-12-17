@@ -285,3 +285,9 @@ details.code-group > summary { font-size: 1rem; }
   font-size: 0.78rem;
   line-height: 1.5;
 }
+
+/* ---- 自動判定を手動で上書きして採用したカード ---- */
+.code-card.overridden { opacity: 1; border-style: dashed; border-color: var(--warn); }
+.code-group summary .adopted { color: var(--text); font-weight: 600; }
+/* チップから飛んだとき、上端の免責バー（sticky）にカード見出しが隠れないようにする */
+.code-card { scroll-margin-top: 56px; }

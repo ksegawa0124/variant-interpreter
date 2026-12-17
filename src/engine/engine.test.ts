@@ -4,8 +4,8 @@ import { parseClinvarCodon } from '../api/clinvarCodon.ts'
 import type { CSpecDoc } from '../data/convert.ts'
 import { populationFrom, populationFromGnomad } from './gather.ts'
 import { summarize } from '../api/gnomad.ts'
-import { classifyPoints } from './rules.ts'
-import { autoEvaluate, evaluateSmall, parseProteinChange, scoreSmall, type PopulationData, type SmallEvidence } from './small.ts'
+import { classifyPoints, SMALL_CODES } from './rules.ts'
+import { acceptsManual, autoEvaluate, evaluateSmall, parseProteinChange, scoreSmall, type PopulationData, type SmallEvidence } from './small.ts'
 import { selectTranscript } from './transcript.ts'
 
 const ok = <T,>(source: string, data: T) => ({ status: 'ok' as const, source, url: '', fetchedAt: '2026-10-29T00:00:00Z', data })
@@ -239,6 +239,13 @@ describe('CSpec(VCEP) による上書き', () => {
     expect(r.evaluations.find((e) => e.id === 'PM2')).toMatchObject({ vcepNotApplicable: true, override: { kind: 'not_applicable' } })
     expect(r.scored.find((s) => s.id === 'PM2')).toMatchObject({ counted: false, points: 0 })
   })
+  it('VCEP で適用不可のコードも手動で採用でき、VCEP との不整合を警告する', () => {
+    const evals = autoEvaluate(evidence({ cspec: [doc({ PM2: [] })] }))
+    expect(scoreSmall(evals).scored.find((s) => s.id === 'PM2')!.counted).toBe(false)
+    const r = scoreSmall(evals, { PM2: { met: true } })
+    expect(r.scored.find((s) => s.id === 'PM2')).toMatchObject({ counted: true })
+    expect(r.warnings.join()).toContain('VCEP 仕様で適用不可とされているコード（PM2）')
+  })
   it('頻度閾値の記載があるコードは「要確認」を示し、自動では置換しない', () => {
     const e = state(evidence({ cspec: [doc({ BA1: ['Stand Alone'] })] }), 'BA1')
     expect(e.override).toMatchObject({ kind: 'threshold_unverified' })
@@ -276,6 +283,20 @@ describe('採点と手動コード', () => {
     expect(r.benignPoints).toBe(-1)
     expect(r.total).toBe(0)
     expect(r.warnings.join()).toContain('矛盾')
+  })
+  it('自動で非該当・適用外のコードも手動で採用でき、上書きとして警告に残る', () => {
+    const evals = autoEvaluate(evidence())
+    const notMet = evals.find((e) => e.state === 'not_met' || e.state === 'no_evidence' || e.state === 'not_applicable')!
+    expect(scoreSmall(evals).scored.find((s) => s.id === notMet.id)!.counted).toBe(false)
+    const r = scoreSmall(evals, { [notMet.id]: { met: true, strength: 'moderate' } })
+    const sign = SMALL_CODES.find((c) => c.id === notMet.id)!.direction === 'pathogenic' ? 1 : -1
+    expect(r.scored.find((s) => s.id === notMet.id)).toMatchObject({ counted: true, strength: 'moderate', points: sign * 2 })
+    expect(r.warnings.join()).toContain(`自動判定で成立しなかったコード（${notMet.id}）を手動で採用`)
+  })
+  it('自動で成立したコードは手動入力で外れない（従来どおり）', () => {
+    const evals = autoEvaluate(evidence()) // PM2 が自動で該当
+    expect(acceptsManual(evals.find((e) => e.id === 'PM2')!)).toBe(false)
+    expect(scoreSmall(evals, { PM2: { met: false } }).scored.find((s) => s.id === 'PM2')!.counted).toBe(true)
   })
   it('P 判定: PVS1(8)+PM2(1)+PP3 など 10 点以上', () => {
     const ev = evidence({ transcript: tc({ consequenceTerms: ['stop_gained'] }) })
