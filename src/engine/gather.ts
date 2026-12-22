@@ -276,10 +276,12 @@ export async function analyzeSmall(
   if (vep.status === 'failed') return { ...out, fatal: `Ensembl VEP の取得に失敗したため、転写産物への影響を判定できません（${vep.error}）` }
 
   const gene = geneHint || hgvsC?.gene || res.allele.transcriptAlleles.find((t) => t.geneSymbol)?.geneSymbol
-  const cspec = cspecFile.status === 'ok' && gene ? cspecForGene(cspecFile.data, gene) : []
   const choice = selectTranscript(vep.data.transcripts, { gene, userTranscript: transcriptHint ?? hgvsC?.transcript })
   out.choice = choice
   const geneSym = choice?.tc.geneSymbol ?? gene
+  // VCEP 仕様は、実際に評価する転写産物の遺伝子で引く。上の gene は転写産物を選ぶための手がかりで、
+  // Allele Registry の先頭の遺伝子（重なり合う隣の遺伝子のことがある）が入る場合があるため使わない。
+  const cspec = cspecFile.status === 'ok' && geneSym ? cspecForGene(cspecFile.data, geneSym) : []
 
   step(2)
   // 可視化用（失敗しても判定には影響しない）

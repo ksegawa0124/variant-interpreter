@@ -338,7 +338,7 @@ function evalPM1(ev: SmallEvidence): CodeEvaluation {
   if (!doms.length) return { ...e, state: 'not_met', reason: '注釈された機能ドメイン内ではない' }
   const reason = `ドメイン内: ${doms.map((d) => `${d.db}:${d.name}`).join(', ')}`
   // VCEP がある遺伝子の PM1 は、仕様が定める特定の残基/領域でのみ成立する。Pfam 等のドメイン内というだけでは自動採用しない
-  if (ev.cspec.length) {
+  if (specsForGene(ev).length) {
     return { ...e, state: 'candidate', reason, notes: ['VCEP 仕様がある遺伝子のため、PM1 は仕様の定める領域に該当するか確認のうえ採用してください（自動では採点しません）'] }
   }
   return { ...e, state: 'met', reason, notes: ['ホットスポット定義は未検証（ドメイン内のみで判定）'] }
@@ -386,11 +386,20 @@ function evalPVS1(ev: SmallEvidence): CodeEvaluation {
 
 // ---------- CSpec(VCEP) の上書き ----------
 
+/** 評価対象の遺伝子を対象に含む CSpec（VCEP 仕様）だけを返す。対象外の遺伝子に他の VCEP の仕様は適用しない。 */
+export function specsForGene(ev: Pick<SmallEvidence, 'gene' | 'cspec'>): Array<{ doc: CSpecDoc; ruleSet: CSpecDoc['ruleSets'][number] }> {
+  const gene = ev.gene?.toUpperCase()
+  if (!gene) return []
+  return ev.cspec.flatMap((doc) => {
+    const ruleSet = doc.ruleSets.find((r) => r.genes.some((g) => g.toUpperCase() === gene))
+    return ruleSet ? [{ doc, ruleSet }] : []
+  })
+}
+
 /** 遺伝子に対応する CSpec の特定の code を取り出す。複数 VCEP がある場合は先頭を使う。 */
 function specCode(ev: SmallEvidence, id: string): { doc: CSpecDoc; code: CSpecCode } | null {
-  for (const doc of ev.cspec) {
-    const rs = doc.ruleSets.find((r) => ev.gene && r.genes.includes(ev.gene)) ?? doc.ruleSets[0]
-    const code = rs?.codes[id]
+  for (const { doc, ruleSet } of specsForGene(ev)) {
+    const code = ruleSet.codes[id]
     if (code) return { doc, code }
   }
   return null

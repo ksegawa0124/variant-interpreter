@@ -246,6 +246,19 @@ describe('CSpec(VCEP) による上書き', () => {
     expect(r.scored.find((s) => s.id === 'PM2')).toMatchObject({ counted: true })
     expect(r.warnings.join()).toContain('VCEP 仕様で適用不可とされているコード（PM2）')
   })
+  it('仕様の対象に含まれない遺伝子には、その VCEP の仕様を適用しない（例: ENIGMA の BRCA2 仕様を他遺伝子へ）', () => {
+    const spec = doc({ PP3: ['Supporting'], PM2: [], PM1: ['Moderate'] }) // 対象は GENE のみ
+    const other = evidence({ gene: 'OTHER', revel: ok('REVEL', 0.95), transcript: tc({ domains: [{ db: 'Pfam', name: 'PF1' }] }), cspec: [spec] })
+    const evals = autoEvaluate(other)
+    const pp3 = evals.find((e) => e.id === 'PP3')!
+    expect(pp3.override).toBeUndefined()
+    expect(pp3.strength).toBe('strong') // 較正どおり（Supporting へ下げない）
+    expect(evals.find((e) => e.id === 'PM2')!.vcepNotApplicable).toBe(false)
+    expect(evals.find((e) => e.id === 'PM1')!.state).toBe('met') // VCEP なし扱い
+    // 対象遺伝子なら従来どおり適用される（大文字小文字は区別しない）
+    const same = autoEvaluate(evidence({ gene: 'gene', revel: ok('REVEL', 0.95), cspec: [spec] }))
+    expect(same.find((e) => e.id === 'PP3')).toMatchObject({ strength: 'supporting', override: { kind: 'strength' } })
+  })
   it('頻度閾値の記載があるコードは「要確認」を示し、自動では置換しない', () => {
     const e = state(evidence({ cspec: [doc({ BA1: ['Stand Alone'] })] }), 'BA1')
     expect(e.override).toMatchObject({ kind: 'threshold_unverified' })
